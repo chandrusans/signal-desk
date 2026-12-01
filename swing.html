@@ -1276,7 +1276,7 @@ import { esc, parseNum, tradingDateISO, noteBuild } from '/ui.js';
 import { ask, confirmBox, notify as say } from '/dialog.js';
 import { STRATEGIES, STRATEGY_ORDER, signalFor, gradeFor, sizePosition, applySpyTrend } from '/strategies.js';
 import { riskBudget, closeTrade, journalStats, LIMITS } from '/risk.js';
-import { getSettings, getHistory, getSwingWatch, setSwingWatch, getSwingBook, setSwingBook, watchUnion, bookUnion, recordAlerts, entryAlert, evaluatePositions, fetchPositionContext, notify, requestPermission, registerWorker } from '/alerts.js';
+import { syncWatchToServer, getSettings, getHistory, getSwingWatch, setSwingWatch, getSwingBook, setSwingBook, watchUnion, bookUnion, recordAlerts, entryAlert, evaluatePositions, fetchPositionContext, notify, requestPermission, registerWorker } from '/alerts.js';
 
 (() => {
   'use strict';
@@ -1503,14 +1503,7 @@ import { getSettings, getHistory, getSwingWatch, setSwingWatch, getSwingBook, se
   let syncTimer = null;
   function syncPhone() {                                   // only when the Alerts tab has already claimed the server store
     clearTimeout(syncTimer);
-    syncTimer = setTimeout(async () => {
-      let key = ''; try { key = localStorage.getItem('sd-sync-key-v1') || ''; } catch {}
-      if (!key) return;
-      // a device that joined an existing link does not push its lists unless device sync makes them the shared ones
-      try { if (localStorage.getItem('sd-sync-follower') === '1' && !(window.sdSync && window.sdSync.state())) return; } catch {}
-      let dash = []; try { dash = JSON.parse(localStorage.getItem('sd-portfolio-v1') || '[]'); } catch {}
-      try { await fetch('/api/notify?op=sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ syncKey: key, watch: watchUnion().slice(0, 30), settings: getSettings(), portfolio: bookUnion(Array.isArray(dash) ? dash : []) }) }); } catch { /* next change retries */ }
-    }, 1500);
+    syncTimer = setTimeout(() => { syncWatchToServer(); }, 1500);
   }
   async function raiseAlerts() {
     const st = getSettings(); const today = tradingDateISO();

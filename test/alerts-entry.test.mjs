@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluate, evaluatePositions, recordAlerts, entryAlert, useStore, memoryStore, getHistory, DEFAULT_SETTINGS, TYPES, watchUnion, bookUnion, setSwingWatch, setSwingBook, getSwingBook } from '../alerts.js';
+import { evaluate, evaluatePositions, recordAlerts, entryAlert, useStore, memoryStore, getHistory, DEFAULT_SETTINGS, TYPES, watchUnion, bookUnion, setSwingWatch, setSwingBook, getSwingBook, syncWatchToServer } from '../alerts.js';
 import { signalFor } from '../strategies.js';
 import { regime } from '../analyze.js';
 
@@ -76,4 +76,25 @@ test('one watchlist: the Swing tab sees its stocks, coins stay put, and an old s
   assert.deepEqual(getWatch(), ['KMI', 'DIS', 'BTC'], 'the coin the Alerts tab watches survives a Swing edit');
   setWatch(['BTC', 'KMI', 'DIS', 'MSFT']);
   assert.deepEqual(getSwingWatch(), ['KMI', 'DIS', 'MSFT'], 'a stock added on the Alerts tab appears on the Swing tab');
+});
+
+test('a watchlist change reaches the alert server only from a linked device, and never from a follower on its own', async () => {
+  useStore(memoryStore({ 'sd-alerts-watch-v1': ['AAPL', 'KMI'] }));
+  const storage = (o) => ({ getItem: (k) => (k in o ? o[k] : null) });
+  const sent = []; const fetchFn = async (url, init) => { sent.push({ url, body: JSON.parse(init.body) }); return { ok: true }; };
+
+  assert.equal(await syncWatchToServer({ storage: storage({}), fetchFn }), false, 'not linked: nothing is sent');
+  assert.equal(sent.length, 0);
+
+  assert.equal(await syncWatchToServer({ storage: storage({ 'sd-sync-key-v1': 'k1', 'sd-portfolio-v1': '[{"ticker":"MSFT","qty":1,"buyPrice":10}]' }), fetchFn, deviceSyncOn: () => false }), true);
+  assert.equal(sent[0].url, '/api/notify?op=sync');
+  assert.equal(sent[0].body.syncKey, 'k1');
+  assert.deepEqual(sent[0].body.watch, ['AAPL', 'KMI']);
+  assert.equal(sent[0].body.portfolio[0].ticker, 'MSFT');
+
+  const follower = { 'sd-sync-key-v1': 'k1', 'sd-sync-follower': '1' };
+  assert.equal(await syncWatchToServer({ storage: storage(follower), fetchFn, deviceSyncOn: () => false }), false, 'a device that only joined does not overwrite the owner\'s list');
+  assert.equal(await syncWatchToServer({ storage: storage(follower), fetchFn, deviceSyncOn: () => true }), true, 'unless device sync makes the lists shared');
+  assert.equal(await syncWatchToServer({ storage: storage({ 'sd-sync-key-v1': 'k1' }), fetchFn: async () => { throw new Error('offline'); }, deviceSyncOn: () => false }), false);
+  assert.equal(sent.length, 2);
 });

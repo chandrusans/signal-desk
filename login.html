@@ -96,7 +96,7 @@
   <img class="mark" src="/icon-192.png" alt="" width="56" height="56">
   <h1>Signal Desk</h1>
   <p class="lede">This is a private app. Enter the password to open it.</p>
-  <form id="f" autocomplete="on">
+  <form id="f" method="post" action="/login" autocomplete="on">
     <!-- A fixed username lets a password manager file the password under one name. -->
     <input type="text" name="username" value="owner" autocomplete="username" hidden>
     <label for="pw">Password</label>
@@ -113,12 +113,8 @@
   const dest = /^\/[A-Za-z0-9\-._~/?=&%#]{0,300}$/.test(raw) && !raw.startsWith('//') && !/^\/login(\.html)?([?#/]|$)/.test(raw) ? raw : '/';
   const form = document.getElementById('f'), pw = document.getElementById('pw'), go = document.getElementById('go'), msg = document.getElementById('msg');
 
-  // Already signed in, or no lock on this deployment: nothing to do here.
-  try {
-    const s = await (await fetch('/api/notify?op=session', { cache: 'no-store' })).json();
-    if (s && s.signedIn) location.replace(dest);
-  } catch { /* offline: the form below will say so when used */ }
-
+  // The handler goes on first, before anything that waits on the network: a submit must never fall
+  // through to the browser's own form handling.
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!pw.value) return;
@@ -134,6 +130,12 @@
     }
     go.disabled = false;
   });
+
+  // Already signed in, or no lock on this deployment: nothing to do here.
+  try {
+    const s = await (await fetch('/api/notify?op=session', { cache: 'no-store' })).json();
+    if (s && s.signedIn) location.replace(dest);
+  } catch { /* offline: the form below will say so when used */ }
 </script>
 </body>
 </html>

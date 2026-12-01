@@ -112,6 +112,22 @@ export function setSwingBook(book) { save(LS.swingBook, (book || []).slice(0, 40
 /** Everything the alert engine should watch: the watchlist plus whatever the paper book holds. */
 export function watchUnion(watch = getWatch() || []) { return [...new Set([...(watch || []), ...getSwingWatch(), ...getSwingBook().map((p) => p.ticker)])]; }
 export function bookUnion(portfolio = []) { return [...(portfolio || []), ...getSwingBook()]; }
+/**
+ * Send the watchlist (and positions) to the alert server, so phone alerts follow a change made on
+ * any page. Does nothing unless this device is linked (the Alerts tab did that), and nothing on a
+ * device that only joined an existing link, unless device sync makes its lists the shared ones.
+ * @returns true when something was sent
+ */
+export async function syncWatchToServer({ storage = globalThis.localStorage, fetchFn = (...a) => globalThis.fetch(...a), deviceSyncOn = () => !!(globalThis.window?.sdSync && globalThis.window.sdSync.state()) } = {}) {
+  let key = ''; try { key = storage.getItem('sd-sync-key-v1') || ''; } catch { /* no storage */ }
+  if (!key) return false;
+  try { if (storage.getItem('sd-sync-follower') === '1' && !deviceSyncOn()) return false; } catch { /* treat as owner */ }
+  let dash = []; try { dash = JSON.parse(storage.getItem('sd-portfolio-v1') || '[]'); } catch { /* empty */ }
+  try {
+    await fetchFn('/api/notify?op=sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ syncKey: key, watch: watchUnion().slice(0, 30), settings: getSettings(), portfolio: bookUnion(Array.isArray(dash) ? dash : []) }) });
+    return true;
+  } catch { return false; }                                  // the next change retries
+}
 /** Record alerts built elsewhere (the Swing tab builds its own buy signals) through the same
  *  seen-store and history, so nothing is raised twice across tabs. Returns the new ones. */
 export function recordAlerts(alerts) {

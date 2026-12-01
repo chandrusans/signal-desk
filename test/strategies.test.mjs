@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { STRATEGIES, signalFor, gradeFor, sizePosition, accountTrades, applySpyTrend } from '../strategies.js';
+import { STRATEGIES, signalFor, gradeFor, sizePosition, accountTrades, applySpyTrend, nearBuys } from '../strategies.js';
 import { regime } from '../analyze.js';
 import { positionVerdict } from '../exits.js';
 import { closeTrade, journalStats } from '../risk.js';
@@ -153,4 +153,63 @@ test('one market gate for every page: gateAllows and the S&P 500 trend helper', 
   assert.equal(gateAllows(elevated, 'BREAKOUT'), false, 'VIX 20–25: pullbacks only'); assert.equal(gateAllows(elevated, 'PULLBACK'), true);
   assert.equal(gateAllows(applySpyTrend(calm, false), 'PULLBACK'), false, 'index under its 50-day: nothing');
   assert.equal(gateAllows(null, 'BREAKOUT'), true, 'gate not loaded yet: do not invent a block');
+});
+
+// ── closest to a buy ─────────────────────────────────────────────────────────
+const SCAN = [
+  row({ t: 'BO', su: 'BREAKOUT', sc: 90 }),                       // full breakout setup
+  row({ t: 'PB', su: 'PULLBACK', sc: 72 }),                       // full pullback setup
+  row({ t: 'MR', su: 'AVOID', sc: 40, rsi2: 5 }),                 // mean-reversion setup only
+  row({ t: 'B58', su: 'BREAKOUT', sc: 58 }),                      // breakout shape, 7 short
+  row({ t: 'P57', su: 'PULLBACK', sc: 57 }),                      // pullback shape, 3 short
+  row({ t: 'P40', su: 'PULLBACK', sc: 40 }),                      // too far under the bar
+  row({ t: 'E70', su: 'EARLY', sc: 70 }), row({ t: 'E55', su: 'EARLY', sc: 55 }), row({ t: 'E30', su: 'EARLY', sc: 30 }),
+  row({ t: 'XT', su: 'EXTENDED', sc: 85 }), row({ t: 'BR', su: 'BROKEN', sc: 20, rsi2: 50 }), row({ t: 'NOPX', p: 0 }),
+];
+const INDEX_DOWN = applySpyTrend(regime(17), false);
+
+test('closest to a buy: while the index gate is shut, full setups come first and say what they wait for', () => {
+  const { items, counts } = nearBuys(SCAN, () => ctx({ regime: INDEX_DOWN }));
+  assert.deepEqual(items.map((x) => x.t), ['BO', 'PB', 'MR', 'P57', 'B58', 'E70', 'E55']);
+  assert.deepEqual(counts, { held: 3, score: 2, forming: 2 });
+  const bo = items[0];
+  assert.equal(bo.tier, 1); assert.equal(bo.strategy, 'breakout'); assert.equal(bo.blocker, 'market');
+  assert.equal(bo.needs, 'the S&P 500 to close back above its 50-day average');
+  assert.equal(items[2].strategy, 'meanrev');
+  assert.equal(items[3].needs, '3 more points of score: it has 57, an entry needs 60', 'the smallest gap ranks first');
+  assert.equal(items[4].needs, '7 more points of score: it has 58, an entry needs 65');
+  assert.match(items[5].needs, /new 20-day high/);
+  for (const x of items) assert.equal(signalFor(x.row, ctx({ regime: INDEX_DOWN })).action === 'BUY', false, `${x.t} is not a buy`);
+  assert.equal(Object.keys(items[0]).includes('rank'), false, 'the sort key is not part of the result');
+});
+
+test('closest to a buy: an open market lists no buys, only the near misses; and each gate names itself', () => {
+  const open = nearBuys(SCAN, () => ctx());
+  assert.deepEqual(open.items.map((x) => x.t), ['P57', 'B58', 'E70', 'E55'], 'BO, PB and MR are buys now, so they are not on this list');
+  assert.deepEqual(open.counts, { held: 0, score: 2, forming: 2 });
+
+  const elevated = nearBuys(SCAN, () => ctx({ regime: regime(22) }));          // VIX 20–25: pullbacks only
+  assert.deepEqual(elevated.items.filter((x) => x.tier === 1).map((x) => x.t), ['BO']);
+  assert.match(elevated.items[0].needs, /only pullbacks are bought while the VIX is above 20/);
+
+  const stress = nearBuys(SCAN, () => ctx({ regime: applySpyTrend(regime(28), false) }));
+  assert.equal(stress.items[0].needs, 'the S&P 500 to close back above its 50-day average, and the VIX to fall back under 25');
+  const thin = nearBuys([SCAN[0]], () => ctx({ regime: Object.assign(regime(17, { pctAbove50: 22 }), { breadth: { pctAbove50: 22 } }) }));
+  assert.match(thin.items[0].needs, /more than 30% of stocks/);
+
+  const macro = nearBuys(SCAN, () => ctx({ macroLevel: 'blocked' }));
+  assert.equal(macro.items[0].blocker, 'macro'); assert.match(macro.items[0].needs, /economic release/);
+  const earn = nearBuys([SCAN[0]], () => ctx({ nextEarnings: { date: '2026-11-20', daysAway: 2 } }));
+  assert.equal(earn.items[0].blocker, 'earnings'); assert.match(earn.items[0].needs, /2026-11-20/);
+});
+
+test('closest to a buy: a page that trades only breakouts and pullbacks ranks only towards those; the limit keeps the best', () => {
+  const two = nearBuys(SCAN, () => ctx({ regime: INDEX_DOWN }), { strategies: ['breakout', 'pullback'] });
+  assert.equal(two.items.some((x) => x.t === 'MR'), false);
+  assert.deepEqual(two.counts, { held: 2, score: 2, forming: 2 });
+  const top = nearBuys(SCAN, () => ctx({ regime: INDEX_DOWN }), { limit: 3 });
+  assert.deepEqual(top.items.map((x) => x.t), ['BO', 'PB', 'MR']);
+  assert.equal(top.counts.forming, 2, 'counts still describe everything that was ranked');
+  assert.deepEqual(nearBuys([], () => ctx()), { items: [], counts: { held: 0, score: 0, forming: 0 } });
+  assert.deepEqual(nearBuys(null).items, []);
 });

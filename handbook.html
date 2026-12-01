@@ -495,7 +495,7 @@
 <div class="shell">
   <header class="masthead">
     <div>
-      <div class="kicker">Signal Desk · Handbook · v3.33</div>
+      <div class="kicker">Signal Desk · Handbook · v3.34</div>
       <h1 class="brand">A beginner's field guide to <em>the desk.</em></h1>
     </div>
     <div class="meta">
@@ -1171,8 +1171,15 @@
 
       <div class="callout" id="today">
         <span class="callout-label">If the rest of the desk feels like too much, use the Today tab</span>
-        <p>The <strong>Today</strong> tab is the whole rulebook reduced to three questions, answered in plain sentences: <em>Should I trade today? What qualifies across stocks, options, crypto and metals? What do I leave alone?</em> It reads the same live data and applies the same rules as every other tab — it just puts the answer first and the evidence second.</p>
+        <p>The <strong>Today</strong> tab is the whole rulebook reduced to four questions, answered in plain sentences: <em>Should I trade today? What qualifies across stocks, options, crypto and metals? What is closest to qualifying? What do I leave alone?</em> It reads the same live data and applies the same rules as every other tab — it just puts the answer first and the evidence second.</p>
         <p>Enter your trading capital once and every candidate is sized for you: how many shares or contracts, and the most you can lose if the stop is hit. Each card says in one sentence why it qualifies and exactly when to sell. When nothing qualifies, it says so — that is the normal state, not a fault.</p>
+        <p><strong>Closest to a buy</strong> (section 3 of the tab) is for the days when nothing qualifies. It lists up to ten stocks that are <em>not</em> buys, ranked by how little has to change, and says what each is waiting for:</p>
+        <ul>
+          <li><strong>Setup is there, held back.</strong> The chart meets the breakout or pullback entry rule today, but a gate says wait: the market gate (the S&amp;P 500 below its 50-day average, the VIX too high, or too few stocks rising) or a major economic release inside 48 hours. Highest score first.</li>
+          <li><strong>Right shape, score a little short.</strong> A breakout or pullback whose score is up to 10 points under the bar (65 for a breakout, 60 for a pullback). Smallest gap first.</li>
+          <li><strong>Uptrend forming, no entry yet.</strong> An early uptrend scoring 50 or more that still needs a new 20-day high on volume or a dip to its 10-day average.</li>
+        </ul>
+        <p>None of these is a signal, there is no entry, stop or target on them, and what they are waiting for may never happen. <strong>Watch</strong> adds a stock to the one watchlist (Swing and Alerts share it), so you are alerted on the day it does become a buy. The list is decided by the same function that decides a buy (<code>strategies.js</code>), so the two can never disagree.</p>
         <p>Everything else in this handbook exists so you can check the Today tab's work. You do not need to read it to use the tab.</p>
       </div>
 
@@ -1537,6 +1544,20 @@
     <section id="changelog" class="changelog">
       <h2><span class="chnum">Chapter 26</span>Changelog</h2>
       <p>Every substantive change to Signal Desk lands here. This section is updated with each shipped feature so the handbook stays a truthful reference. Newest at the top.</p>
+
+      <div class="log-entry">
+        <div class="when">v3.34<br/>2026-12-01</div>
+        <div class="what">
+          <h4>Today: "Closest to a buy" (Chapter 17)</h4>
+          <ul>
+            <li>New section 3 on the Today tab. When the gate is closed and nothing qualifies, it lists up to ten stocks that would be next, each with what it is still waiting for: the market gate, a few points of score, or an entry that has not formed. They are not buy signals and carry no entry, stop or target.</li>
+            <li>A <strong>Watch</strong> button adds a stock to the shared watchlist, so Alerts (and your phone, if linked) tells you the day it becomes a buy.</li>
+            <li>"Leave these alone" is now section 4.</li>
+            <li>Tested and not adopted: selling within one, three or five sessions instead of the current holding periods. Over 2016 to 2026 every shorter version did worse than the current rules after trading costs (for example, $1,000 became $946 selling within five sessions and $646 within three, against $1,048 as built and $4,319 holding the index). The rules are unchanged.</li>
+            <li>Fixed on the sign-in page: the form now always sends the password in the request body, even if it is submitted before the page has finished loading.</li>
+          </ul>
+        </div>
+      </div>
 
       <div class="log-entry">
         <div class="when">v3.33<br/>2026-11-20</div>

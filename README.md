@@ -126,7 +126,7 @@ needs `NODE_EXTRA_CA_CERTS` on this Mac like the validators.
 
 ```
 signal-desk/
-├── today.html         START HERE — one page, three questions, all four markets
+├── today.html         START HERE — one page, four questions (trade? what qualifies? what is closest? what to leave), all four markets
 ├── swing.html         Swing — $1,000 paper account, four strategies, buy and exit alerts
 ├── strategies.js      The swing strategies: entry signal, grade, small-account sizing (shared with alerts)
 ├── replay.js          Ten-year replay simulator: a cash account through the live rules, day by day
@@ -302,7 +302,7 @@ sell; the shared watchlist; the earnings gate; an unreadable macro calendar;
 the replay panel; and two-device sync. Market data comes from made-up fixtures
 (`e2e/fixtures.mjs`), so a run needs no network; sync uses the real vault
 handler over a scratch folder, and the app lock is driven against a second dev
-server started with a test password (`e2e/lock.spec.mjs`). 30 tests, about ten seconds. CI runs them on
+server started with a test password (`e2e/lock.spec.mjs`). 32 tests, about ten seconds. CI runs them on
 every push. First run locally: `npx playwright install chromium`.
 
 ### Security model

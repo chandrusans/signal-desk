@@ -966,6 +966,20 @@
   }
   .none strong { color: var(--ink); font-family: var(--serif); font-size: 19px; display: block; margin-bottom: 6px; font-weight: 600; letter-spacing: -0.015em; }
 
+  .near-note { font-size: 13px; color: var(--ink-2); line-height: 1.55; margin: 0 0 4px; }
+  .near-note strong { color: var(--ink); }
+  .near-group { font-size: 13px; font-weight: 600; color: var(--ink); margin: 20px 0 0; padding-bottom: 6px; border-bottom: 1px solid var(--rule); }
+  .near-group small { font-weight: 400; color: var(--ink-3); font-size: 12.5px; }
+  .near-shared { margin: 10px 0 2px; font-size: 13px; color: var(--ink-2); line-height: 1.5; }
+  .near-shared strong { color: var(--ink); }
+  .near-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--rule-soft); }
+  .near-row .nm { font-size: 15px; font-weight: 600; color: var(--ink); }
+  .near-row .nm small { font-size: 12.5px; font-weight: 400; color: var(--ink-3); }
+  .near-row .needs { margin: 3px 0 0; font-size: 13px; color: var(--ink-2); line-height: 1.5; }
+  .near-row .act { display: flex; align-items: center; gap: 14px; flex-shrink: 0; font-size: 12.5px; }
+  .near-row .act a { color: var(--accent); text-decoration: none; white-space: nowrap; }
+  @media (max-width: 640px) { .near-row { flex-direction: column; align-items: flex-start; gap: 8px; } }
+
   .avoid-list { list-style: none; padding: 0; margin: 0; }
   .avoid-list li { padding: 10px 0; border-bottom: 1px solid var(--rule-soft); font-size: 13px; color: var(--ink-2); line-height: 1.55; }
   .avoid-list li strong { color: var(--ink); }
@@ -1051,8 +1065,12 @@
   <div id="picks"><div class="none"><strong>Scanning…</strong>Reading ~500 stocks, 40 coins, gold, silver and the options chains.</div></div>
   <div class="status-line" id="scan-status"></div>
 
-  <!-- STEP 3: what to leave alone -->
-  <div class="step"><span class="n">3</span><h3>Leave these alone</h3><span class="sub">measured, not opinion</span></div>
+  <!-- STEP 3: closest to a buy (not signals) -->
+  <div class="step"><span class="n">3</span><h3>Closest to a buy</h3><span class="sub" id="near-sub">not buy signals: what each stock is still waiting for</span></div>
+  <div id="near"><div class="none"><strong>Scanning…</strong>Reading about 500 stocks.</div></div>
+
+  <!-- STEP 4: what to leave alone -->
+  <div class="step"><span class="n">4</span><h3>Leave these alone</h3><span class="sub">measured, not opinion</span></div>
   <ul class="avoid-list" id="avoid"></ul>
 
   <div class="disclosure" style="margin-top: 34px;">
@@ -1155,7 +1173,8 @@
 import { analyze, regime, cryptoRegime } from '/analyze.js';
 import { loadJournal, riskBudget } from '/risk.js';
 import { esc, parseNum, noteBuild, tradingDateISO } from '/ui.js';
-import { applySpyTrend, gateAllows, spyAbove50From } from '/strategies.js';
+import { applySpyTrend, gateAllows, spyAbove50From, nearBuys } from '/strategies.js';
+import { getSwingWatch, setSwingWatch, syncWatchToServer } from '/alerts.js';
 import { ask, confirmBox, notify } from '/dialog.js';
 
 (() => {
@@ -1380,7 +1399,8 @@ import { ask, confirmBox, notify } from '/dialog.js';
     } catch (err) { notify('Failed: ' + err.message); }
   });
 
-  function renderPicks() {
+  function renderPicks() { renderPicksInner(); renderNear(); }
+  function renderPicksInner() {
     const el = $('picks');
     const rb = computeRisk(); renderRiskBox();
     const riskBlocked = !PREVIEW && rb.gate === 'BLOCKED';
@@ -1488,10 +1508,71 @@ import { ask, confirmBox, notify } from '/dialog.js';
     }
   }
 
-  // ═══ STEP 3 · leave these alone ═══
+  // ═══ STEP 3 · closest to a buy ═══
+  // Not signals. The same rule that decides a buy (strategies.js) is asked what each stock is
+  // still missing, so a day with nothing to buy still shows what would qualify next, and why not yet.
+  const NEAR_LIMIT = 10;
+  const NEAR_GROUPS = [
+    ['held', 'Setup is there, held back', 'the chart meets the entry rule today; a gate says wait'],
+    ['score', 'Right shape, score a little short', 'a breakout or pullback, up to 10 points under the bar'],
+    ['forming', 'Uptrend forming, no entry yet', 'no breakout and no pullback to buy'],
+  ];
+  const SHAPE = { breakout: 'Breakout', pullback: 'Pullback' };
+  function renderNear() {
+    const el = $('near'); if (!el) return;
+    const list = stocks.filter((r) => r.kind === 'Stock');
+    if (!list.length) {                                       // scanNote is set once the scan has answered, with rows or without
+      el.innerHTML = scanNote
+        ? `<div class="none"><strong>The stock scan returned nothing.</strong>Nothing can be ranked until the price feed answers. The page tries again every ten minutes.</div>`
+        : `<div class="none"><strong>Scanning…</strong>Reading about 500 stocks.</div>`;
+      return;
+    }
+    // Today buys breakouts and pullbacks only, so those are the two it ranks towards.
+    const { items, counts } = nearBuys(list, () => ({ regime: stockGate(), macroLevel: macro ? macro.level : undefined }), { strategies: ['breakout', 'pullback'], limit: NEAR_LIMIT });
+    const total = counts.held + counts.score + counts.forming;
+    $('near-sub').textContent = total ? `not buy signals: what each stock is still waiting for · showing ${items.length} of ${total}` : 'not buy signals: what each stock is still waiting for';
+    if (!items.length) { el.innerHTML = `<div class="none"><strong>Nothing is close right now.</strong>No stock has a setup that is waiting on a gate, and none is within reach of an entry.</div>`; return; }
+    let watching = []; try { watching = getSwingWatch(); } catch {}
+    const row = (x, shared) => {
+      const r = x.row, on = watching.includes(x.t);
+      const what = x.strategy ? `${SHAPE[x.strategy]}${x.kind === 'score' ? ' shape' : ''}` : 'Uptrend forming';
+      return `<div class="near-row">
+        <div style="min-width:0;">
+          <div class="nm">${esc(x.t)} <small>· ${esc(r.name || '')}${r.name ? ' · ' : ''}${what}, score ${r.sc ?? '—'} · ${px(r.p)}${r.rs != null ? ` · ${pct(r.rs)} against the market over 20 days` : ''}</small></div>
+          ${shared ? '' : `<p class="needs"><strong>Waiting for</strong> ${esc(x.needs)}.</p>`}
+        </div>
+        <div class="act">
+          <a href="/?t=${encodeURIComponent(x.t)}">detail →</a>
+          <button class="refresh-btn watch-btn" data-watch="${esc(x.t)}"${on ? ' disabled' : ''}>${on ? '✓ Watching' : '+ Watch'}</button>
+        </div>
+      </div>`;
+    };
+    el.innerHTML = `<p class="near-note"><strong>None of these is a buy today.</strong> Each line says what has to change first, and it may never happen. <strong>Watch</strong> adds a stock to your watchlist (Swing and Alerts), which alerts you on the day it becomes a buy.</p>`
+      + NEAR_GROUPS.map(([kind, title, sub]) => {
+        const rows = items.filter((x) => x.kind === kind);
+        if (!rows.length) return '';
+        // When every stock in the group waits on the same thing (the market gate, usually), say it once.
+        const shared = rows.length > 1 && rows.every((x) => x.needs === rows[0].needs);
+        return `<div class="near-group">${title} <small>· ${counts[kind]} stock${counts[kind] === 1 ? '' : 's'} · ${sub}</small></div>`
+          + (shared ? `<p class="near-shared"><strong>All waiting for</strong> ${esc(rows[0].needs)}.</p>` : '')
+          + rows.map((x) => row(x, shared)).join('');
+      }).join('');
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('.watch-btn'); if (!b || b.disabled) return;
+    const t = b.dataset.watch;
+    const cur = getSwingWatch();
+    if (cur.includes(t)) { renderNear(); return; }
+    if (cur.length >= 30) { notify('Your watchlist is full (30 stocks). Remove one on the Swing tab, then add this.'); return; }
+    setSwingWatch([...cur, t]);
+    syncWatchToServer();                                      // phone alerts follow, if this device is linked
+    renderNear();
+  });
+
+  // ═══ STEP 4 · leave these alone ═══
   function renderAvoid() {
     const items = [];
-    if (heldByGate) items.push(`<strong>${heldByGate} stock and call-option setup${heldByGate > 1 ? 's' : ''} held back by the market gate.</strong> ${spyAbove50 === false ? 'The S&P 500 is below its 50-day average, so no new stock buys until it reclaims it.' : 'Volatility is elevated, so only pullbacks qualify; breakouts wait for a calmer market.'} The Swing tab lists them and can alert you the day they become buys.`);
+    if (heldByGate) items.push(`<strong>${heldByGate} stock and call-option setup${heldByGate > 1 ? 's' : ''} held back by the market gate.</strong> ${spyAbove50 === false ? 'The S&P 500 is below its 50-day average, so no new stock buys until it reclaims it.' : 'Volatility is elevated, so only pullbacks qualify; breakouts wait for a calmer market.'} The stock setups are listed above under “Closest to a buy”; add one to your watchlist and you are alerted the day it becomes a buy.`);
     const ext = stocks.filter(r => r.su === 'EXTENDED').length;
     if (ext) items.push(`<strong>${ext} strong stocks that have run too far.</strong> They score well but are more than 6% above their 20-day average. Chasing here has poor odds — the rulebook says wait for them to pull back, then they may show up above.`);
     const eg = Object.entries(earningsSoon);
@@ -1520,7 +1601,7 @@ import { ask, confirmBox, notify } from '/dialog.js';
       const vix = q.status === 'fulfilled' ? q.value.quotes?.['^VIX']?.price : null;
       if (q.status === 'fulfilled' && q.value.quotes?.SPY?.bars) spyAbove50 = spyAbove50From(q.value.quotes.SPY.bars, q.value.quotes.SPY.price);
       if (vix != null && stockRegime) stockRegime = Object.assign(regime(vix, stockRegime.breadth || null), { vix, breadth: stockRegime.breadth || null });
-      renderLight(); computeRisk(); renderRiskBox();
+      renderLight(); computeRisk(); renderRiskBox(); renderNear();
     } catch {}
   }
   async function loadAllInner() {

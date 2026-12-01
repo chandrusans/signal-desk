@@ -50,7 +50,7 @@ const r2 = (x) => (x == null || !isFinite(x) ? null : +(+x).toFixed(2));
  */
 export function applySpyTrend(rg, spyAbove50) {
   if (!rg || spyAbove50 !== false) return rg;
-  return { ...rg, allow: [], sizeMult: Math.min(rg.sizeMult ?? 1, 0.25), level: rg.level === 'crisis' || rg.level === 'stress' ? rg.level : 'index-down',
+  return { ...rg, indexDown: true, allow: [], sizeMult: Math.min(rg.sizeMult ?? 1, 0.25), level: rg.level === 'crisis' || rg.level === 'stress' ? rg.level : 'index-down',
     note: `The S&P 500 is below its 50-day average. No new longs until it reclaims it. ${rg.note || ''}`.trim() };
 }
 
@@ -135,6 +135,65 @@ export function signalFor(row, ctx = {}) {
     : id === 'pead' ? `Beat consensus by ${le.surprisePct.toFixed(0)}% on ${le.dateReported} and has held its gains since.`
     : `2-day RSI ${row.rsi2.toFixed(0)} while above its 200-day average: a sharp dip in a long uptrend.`;
   return { action: 'BUY', strategy: id, all: ok, reason: why, entry, stop: r2(stop), target, timeStopDays: S.timeStopDays, sizeMult, caveats };
+}
+
+/** What the market gate is waiting for, in words. `rg` is the regime after applySpyTrend. */
+function marketNeeds(rg, id) {
+  if (!rg) return 'the market gate to reopen';
+  const b = rg.breadth && typeof rg.breadth === 'object' ? rg.breadth.pctAbove50 : rg.breadth;
+  const parts = [];
+  if (rg.indexDown) parts.push('the S&P 500 to close back above its 50-day average');
+  if (rg.level === 'stress' || rg.level === 'crisis') parts.push('the VIX to fall back under 25');
+  if (b != null && b < 30) parts.push('more than 30% of stocks back above their own 50-day average');
+  if (!parts.length) parts.push(STRATEGIES[id]?.needs === 'BREAKOUT' ? 'a calmer market: only pullbacks are bought while the VIX is above 20 or few stocks are rising' : 'the market gate to reopen');
+  return parts.join(', and ');
+}
+
+/**
+ * "Closest to a buy": names that are NOT buys right now, ranked by how little has to change.
+ * These are not signals. Each one says what it is waiting for, so a quiet screen can be read
+ * as "here is what would qualify next" instead of "nothing is happening".
+ *
+ *   tier 1  held      the chart meets a strategy's entry rule; a gate is holding it back
+ *                     (blocker: 'market' | 'macro' | 'earnings')
+ *   tier 2  score     breakout or pullback shape, score up to `scoreGap` points under the bar
+ *   tier 3  forming   uptrend forming (EARLY) with a score of `minEarly` or more; no entry yet
+ *
+ * @param rows    /api/scan rows
+ * @param ctxFor  (row) => the ctx signalFor takes for that row (regime after applySpyTrend, macroLevel, nextEarnings…)
+ * @param opts    { strategies: which strategies count (default: all four), limit, scoreGap, minEarly, minScore }
+ * @returns { items: [{ t, row, tier, kind, strategy, blocker, needs }], counts: { held, score, forming } }
+ */
+export function nearBuys(rows, ctxFor = () => ({}), { strategies = STRATEGY_ORDER, limit = 10, scoreGap = 10, minEarly = 50, minScore } = {}) {
+  const minBo = minScore?.breakout ?? 65, minPb = minScore?.pullback ?? 60;
+  const all = [];
+  for (const row of rows || []) {
+    if (!row || !(row.p > 0)) continue;
+    const ctx = { ...(ctxFor(row) || {}), ...(minScore ? { minScore } : {}) };
+    const sig = signalFor(row, ctx);
+    if (sig.action === 'BUY') continue;                         // already a buy: it is on the signals list, not this one
+    const sc = row.sc || 0;
+    const raw = (sig.all || []).filter((id) => strategies.includes(id));
+    if (raw.length) {
+      const id = STRATEGY_ORDER.find((x) => raw.includes(x));
+      const ne = ctx.nextEarnings;
+      const blocker = ctx.macroLevel === 'blocked' ? 'macro' : ne && ne.daysAway != null && ne.daysAway >= 0 && ne.daysAway <= 5 ? 'earnings' : 'market';
+      const needs = blocker === 'macro' ? 'the major US economic release due inside 48 hours to be out'
+        : blocker === 'earnings' ? `its earnings report (${ne.estimated ? 'around ' : ''}${ne.date}) to be out; it has to qualify again afterwards`
+        : marketNeeds(ctx.regime, id);
+      all.push({ t: row.t, row, tier: 1, kind: 'held', strategy: id, blocker, needs, rank: sc });
+    } else if ((row.su === 'BREAKOUT' && strategies.includes('breakout') && sc < minBo && sc >= minBo - scoreGap)
+            || (row.su === 'PULLBACK' && strategies.includes('pullback') && sc < minPb && sc >= minPb - scoreGap)) {
+      const id = row.su === 'BREAKOUT' ? 'breakout' : 'pullback', bar = id === 'breakout' ? minBo : minPb;
+      all.push({ t: row.t, row, tier: 2, kind: 'score', strategy: id, blocker: 'score', needs: `${bar - sc} more point${bar - sc === 1 ? '' : 's'} of score: it has ${sc}, an entry needs ${bar}`, rank: -(bar - sc) + sc / 1000 });
+    } else if (row.su === 'EARLY' && sc >= minEarly && (strategies.includes('breakout') || strategies.includes('pullback'))) {
+      all.push({ t: row.t, row, tier: 3, kind: 'forming', strategy: null, blocker: 'entry', needs: 'a new 20-day high on rising volume, or a dip to its 10-day average', rank: sc });
+    }
+  }
+  all.sort((x, y) => x.tier - y.tier || y.rank - x.rank || String(x.t).localeCompare(String(y.t)));
+  const counts = { held: 0, score: 0, forming: 0 };
+  for (const x of all) counts[x.kind]++;
+  return { items: all.slice(0, limit).map(({ rank, ...x }) => x), counts };
 }
 
 /**

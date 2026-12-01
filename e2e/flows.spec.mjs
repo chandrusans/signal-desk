@@ -200,3 +200,41 @@ test('Swing: the paper-broker panel explains itself when the device is not linke
   await expect(b).toContainText('refuses live keys');
   await expect(b.locator('#broker-toggle')).toHaveText('Turn automatic paper trading off');
 });
+
+test('Today, index gate shut: "Closest to a buy" lists the held-back setups with what they wait for, and Watch adds one to the shared watchlist', async ({ page }) => {
+  const errors = watchErrors(page);
+  await mockApi(page, { indexDown: true });
+  await page.goto('/today');
+  const near = page.locator('#near');
+  await expect(near).toContainText('None of these is a buy today');
+  await expect(near.locator('.near-row')).toHaveCount(3);                    // KMI and DIS held back, AAPL forming; XOM, JNJ, MSFT are not close
+  await expect(near.locator('.near-row').nth(0)).toContainText('KMI');
+  await expect(near.locator('.near-row').nth(0)).toContainText('Breakout, score 92');
+  await expect(near.locator('.near-shared')).toHaveText('All waiting for the S&P 500 to close back above its 50-day average.');   // said once for the group
+  await expect(near.locator('.near-row').nth(2)).toContainText('Waiting for a new 20-day high on rising volume, or a dip to its 10-day average.');
+  await expect(near.locator('.near-row').nth(1)).toContainText('DIS');
+  await expect(near.locator('.near-row').nth(2)).toContainText('AAPL');
+  await expect(near).toContainText('Uptrend forming, no entry yet');
+  await expect(page.locator('#picks .pick', { hasText: 'KMI' })).toHaveCount(0);    // not offered as a buy
+  await expect(page.locator('#near-sub')).toContainText('showing 3 of 3');
+
+  const dis = near.locator('.near-row', { hasText: 'DIS' });
+  await dis.getByRole('button', { name: '+ Watch' }).click();
+  await expect(near.locator('.near-row', { hasText: 'DIS' }).getByRole('button')).toHaveText('✓ Watching');
+  await expect(near.locator('.near-row', { hasText: 'DIS' }).getByRole('button')).toBeDisabled();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('sd-alerts-watch-v1')))).toContain('DIS');
+  await page.goto('/swing');
+  await expect(page.locator('body')).toContainText('DIS');                   // the Swing tab lists the same watchlist
+  expect(errors).toEqual([]);
+});
+
+test('Today, market open: the buys are cards, and "Closest to a buy" keeps only what is not yet a buy', async ({ page }) => {
+  await mockApi(page);
+  await page.goto('/today');
+  await expect(page.locator('#picks .pick', { hasText: 'KMI' })).toHaveCount(1);
+  const near = page.locator('#near');
+  await expect(near.locator('.near-row')).toHaveCount(1);
+  await expect(near.locator('.near-row')).toContainText('AAPL');
+  await expect(near).not.toContainText('KMI');
+  await expect(near).not.toContainText('held back');
+});
