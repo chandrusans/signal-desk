@@ -25,7 +25,8 @@
     "earnings:build": "node tools/build-earnings.mjs",
     "health": "node tools/check-health.mjs",
     "e2e": "playwright test",
-    "experiments": "node --max-old-space-size=6144 tools/experiments.mjs"
+    "experiments": "node --max-old-space-size=6144 tools/experiments.mjs",
+    "experiments:rotation": "node --max-old-space-size=6144 tools/experiments-rotation.mjs"
   },
   "overrides": {
     "zod": "^4.6.6"

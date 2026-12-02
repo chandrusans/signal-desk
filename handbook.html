@@ -495,7 +495,7 @@
 <div class="shell">
   <header class="masthead">
     <div>
-      <div class="kicker">Signal Desk · Handbook · v3.38</div>
+      <div class="kicker">Signal Desk · Handbook · v3.39</div>
       <h1 class="brand">A beginner's field guide to <em>the desk.</em></h1>
     </div>
     <div class="meta">
@@ -1537,6 +1537,7 @@
       <ul>
         <li><strong>Using the market gate on the index itself</strong> — hold an S&amp;P 500 fund while the gate allows new longs, cash otherwise. Result: about <strong>+4.7% a year against +14.4%</strong> for simply holding, with a worst drop of −24% instead of −34%. The 50-day test flips too often (about 190 switches) and misses the sharp recoveries. Slower versions (index above its 100, 150 or 200-day average) kept about +10% a year with a worst drop near −22%: a third less pain for roughly four points a year less return. None beat holding.</li>
         <li><strong>Stricter entries</strong> — score bars raised by 10, 20 and 25 points, alone and with a longer time stop. Raising them by 10 with a 20-session time stop was the only change better in both halves (+2.1% a year against +0.4%), and raising them further made things worse, which is the pattern of noise, not of an edge.</li>
+        <li><strong>A different rulebook: monthly rotation</strong> (2026-12-02, <code>npm run experiments:rotation</code>) — no entries or stops at all. Once a month, rank the index's members as they stood that day and hold the top few at equal weight, traded a day late, 10 bps a side. Against <strong>+14.4% a year</strong> for holding the index: the 20 strongest by 12-month momentum made +11.1%, the 50 strongest +12.0%, the 10 strongest +12.2%, the 20 strongest by 6-month momentum +12.8%, the 50 calmest stocks +10.8%, and every member at equal weight +12.7%. Going to cash while the index is under its 200-day average cut the momentum versions to +3% to +5% a year. <strong>None was ahead in both halves</strong>; the best came out ahead of the index in 3 or 4 years of 11, with worse drops (−36% to −46% against −34%). About 110 of the 725 names that passed through the index have no price history and could not be picked, so small differences here are noise.</li>
         <li><strong>Fewer strategies</strong> — pullbacks only, and breakouts plus pullbacks without mean reversion, at several score bars. None was better in both halves; pullbacks alone doubled the worst drop.</li>
       </ul>
       <p><strong>What that leaves.</strong> No version of these rules tested so far comes near holding the index, so the rules are unchanged. The gate does what it is for, smaller losses in bad markets, and costs more than it saves over a decade that mostly went up. Any future change has to clear the same bar before it ships.</p>
@@ -1557,6 +1558,18 @@
     <section id="changelog" class="changelog">
       <h2><span class="chnum">Chapter 26</span>Changelog</h2>
       <p>Every substantive change to Signal Desk lands here. This section is updated with each shipped feature so the handbook stays a truthful reference. Newest at the top.</p>
+
+      <div class="log-entry">
+        <div class="when">v3.39<br/>2026-12-02</div>
+        <div class="what">
+          <h4>Tested, nothing adopted: a monthly rotation rulebook (Chapter 25)</h4>
+          <ul>
+            <li>Ten versions of "rank the S&amp;P 500 once a month and hold the top few" were run over the same ten years as the swing rules: 12-month and 6-month momentum at 10, 20 and 50 names, the same with a move to cash under the index's 200-day average, the 50 calmest stocks, and every member at equal weight.</li>
+            <li>Holding the index made +14.4% a year. The best rotation made +12.8%, none was ahead in both halves of the decade, and the cash filter made things much worse. The rules are unchanged.</li>
+            <li>The test is in the repository (<code>tools/experiments-rotation.mjs</code>) and the figures are with the other dropped ideas in the Swing chapter.</li>
+          </ul>
+        </div>
+      </div>
 
       <div class="log-entry">
         <div class="when">v3.38<br/>2026-12-02</div>
