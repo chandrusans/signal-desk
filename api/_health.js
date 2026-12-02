@@ -78,7 +78,8 @@ function probes(origin) {
       if (!r || r.statusCode === 404 || !r.stream) return 'nothing synced yet';
       const st = JSON.parse((await new Response(r.stream).text()) || '{}');
       if (!st.syncKey) return 'nothing synced yet';
-      return alertRunnerVerdict(st.lastRun?.at); } },
+      const ev = st.lastEvening?.at ? `; evening message last sent for ${st.eveningSentFor}${Object.values(st.lastEvening.delivered || {}).some((c) => c.failed) ? ' (a channel failed)' : ''}` : '';
+      return alertRunnerVerdict(st.lastRun?.at) + ev; } },
     { id: 'alpaca-data', label: 'Prices from Alpaca (licensed feed)', level: 'degraded', run: async () => {
       if (!dataConfigured()) return 'no Alpaca keys on the server: prices come from Yahoo';
       const d = await get(`${origin}/api/quotes?tickers=SPY,AAPL,MSFT,JPM&range=3mo`), src = d.source || {};
