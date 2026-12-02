@@ -11,6 +11,7 @@
 //          degraded — a feature loses detail but the rulebook still works (news, NASDAQ extras,
 //                     SEC, crypto)
 
+import { get as blobGet } from '@vercel/blob';
 import { dataConfigured } from './_prices.js';
 import { ownFetch } from './_gate.js';
 import { lockOn } from '../gate.js';
@@ -27,6 +28,14 @@ async function get(url, { headers = {}, as = 'json', ms = 9000 } = {}) {
   } finally { clearTimeout(timer); }
 }
 const ageDays = (iso) => (Date.now() - Date.parse(iso)) / DAY;
+/** Fresh enough? The runner checks every 5 minutes in market hours and every 30 otherwise; 75 minutes allows two misses. */
+export function alertRunnerVerdict(at, now = Date.now()) {
+  if (!(at > 0)) throw new Error('has never run');
+  const min = (now - at) / 60000;
+  const ago = min < 90 ? `${Math.round(min)} min` : min < 48 * 60 ? `${(min / 60).toFixed(1)} hours` : `${Math.round(min / 1440)} days`;
+  if (min > 75) throw new Error(`last check ${ago} ago (expected every 5 to 30 minutes): the timer on GitHub has stopped`);
+  return `last check ${ago} ago`;
+}
 
 // The critical checks go through the app's OWN endpoints: that is the request path a user's
 // signal takes, with the same headers and the same edge cache, so a pass here means the app is
@@ -61,6 +70,15 @@ function probes(origin) {
       if (!(a < 4.6)) throw new Error(`built ${a.toFixed(1)} days ago`);
       if (!(c.sp500Covered >= c.sp500 * 0.9)) throw new Error(`covers ${c.sp500Covered} of ${c.sp500}`);
       return `built ${a.toFixed(1)} days ago, ${c.calendar} on the calendar, ${c.estimated} estimated`; } },
+    // The phone-alert timer lives on GitHub (alerts.yml). If it stops, nothing else would say so:
+    // alerts would just not arrive. Reads only the time of the last check from the private store.
+    { id: 'alert-runner', label: 'Phone alert checks', level: 'critical', run: async () => {
+      if (!(process.env.BLOB_READ_WRITE_TOKEN || process.env.BLOB_STORE_ID)) return 'storage not connected: phone alerts are not set up';
+      const r = await blobGet('signal-desk/alerts-state.json', { access: 'private' });
+      if (!r || r.statusCode === 404 || !r.stream) return 'nothing synced yet';
+      const st = JSON.parse((await new Response(r.stream).text()) || '{}');
+      if (!st.syncKey) return 'nothing synced yet';
+      return alertRunnerVerdict(st.lastRun?.at); } },
     { id: 'alpaca-data', label: 'Prices from Alpaca (licensed feed)', level: 'degraded', run: async () => {
       if (!dataConfigured()) return 'no Alpaca keys on the server: prices come from Yahoo';
       const d = await get(`${origin}/api/quotes?tickers=SPY,AAPL,MSFT,JPM&range=3mo`), src = d.source || {};

@@ -1562,6 +1562,7 @@
           <ul>
             <li>Found: the server check was scheduled every five minutes in market hours, but GitHub, which runs the timer, was firing it only two to five times a day. A stop or target could go unnoticed for hours, and a late run delivered a pile of old alerts at once.</li>
             <li>Changed: the timer is now one job that stays up, checks every five minutes while the US market is open (by the New York clock, so summer and winter time need no change) and every thirty minutes otherwise, and hands over to a fresh copy of itself every five hours. A watchdog starts it again if it stops. One slow or failed check no longer ends the run; a window where most checks fail shows red in the Actions tab.</li>
+            <li>New line in the data-source health check: <strong>Phone alert checks</strong>, with the time of the last one. If more than 75 minutes pass without a check it counts as down, so a stopped timer becomes a failed health job (and an email) instead of silence.</li>
           </ul>
         </div>
       </div>
