@@ -495,7 +495,7 @@
 <div class="shell">
   <header class="masthead">
     <div>
-      <div class="kicker">Signal Desk · Handbook · v3.40</div>
+      <div class="kicker">Signal Desk · Handbook · v3.41</div>
       <h1 class="brand">A beginner's field guide to <em>the desk.</em></h1>
     </div>
     <div class="meta">
@@ -1363,6 +1363,7 @@
         <li><strong>Buy:</strong> <em>BUY 58 shares KMI · limit $34.43</em>, then the stop-loss and target, the cost of the shares and the amount lost if the stop is hit. The size comes from the <em>Paper capital</em>, <em>Risk per trade</em> and <em>Fractional shares</em> settings on the Swing tab, so set those to the account you actually trade. It does not know what else you hold: check free cash and open risk before placing it.</li>
         <li><strong>Sell:</strong> <em>SELL all 10 shares KMI · market order</em>, or half when the rule is a first target, or <em>MOVE THE STOP up to $36.15</em> when a winner earns a higher stop.</li>
         <li><strong>A call beside the buy.</strong> When the stock has a liquid option chain, the buy ticket adds a second block: <em>Or a call instead of the shares</em>, with the contract, a limit near the mid price, the bid and ask, what one contract costs against your risk per trade, and the option sell rules (premium halves, +50%, +100%, seven days to expiry). The contract is the one the Options tab scores highest for that stock among calls 21 to 55 days from expiry with a strike within 5% of the share price. The block says <strong>untested</strong> every time, because it is: in the 93-trade sample (see the changelog) calls bought on these signals showed no edge. The whole premium is at risk, so the size shown is the number of contracts whose full cost fits inside your risk per trade, and when even one contract is more than that, the ticket says so. If the chain cannot be read, or nothing fits, the ticket carries the shares alone.</li>
+        <li><strong>The call record.</strong> Every suggested call is written down when its alert goes out and followed to its end, whether or not you bought it: in at the ask, checked once a day after the close, out at the bid when one of the ticket's rules fires. The running result is on the Options tab under <em>How the suggested calls have done</em>, and it is what will eventually replace the word "untested". Until about 30 calls have closed, treat the average as noise.</li>
         <li><strong>One tap to record it.</strong> A buy ticket ends with <em>Placed it? Record it in one tap</em> and a link. The link opens the Dashboard with the position filled in: the shares, the price, the stop and target, the strategy and its time stop. The call block has its own link for the contract. Correct the size and price to what you actually got and press <em>Add to my positions</em>; nothing is added before that, and <em>I did not place it</em> closes the card. From then on the sell alerts and sell tickets for that position arrive by themselves.</li>
         <li><strong>Options you track:</strong> <em>SELL TO CLOSE 1 contract AAPL $350 call exp 2026-12-18 · limit near $3.40</em>. Option tickets always say limit, never market. There are no stand-alone option buy alerts: a call is only ever mentioned beside a stock buy signal.</li>
         <li>News, earnings, analyst and insider alerts, and "watch" notes, carry no ticket. <strong>Send a test</strong> on the Alerts tab includes an example ticket so you can see the layout.</li>
@@ -1559,6 +1560,18 @@
     <section id="changelog" class="changelog">
       <h2><span class="chnum">Chapter 26</span>Changelog</h2>
       <p>Every substantive change to Signal Desk lands here. This section is updated with each shipped feature so the handbook stays a truthful reference. Newest at the top.</p>
+
+      <div class="log-entry">
+        <div class="when">v3.41<br/>2026-12-02</div>
+        <div class="what">
+          <h4>A live record of the suggested calls (Options tab, Chapter 21)</h4>
+          <ul>
+            <li>Each call a buy alert suggests is now recorded by the server the moment the alert is sent, then marked once a day after the close and closed by the ticket's own rules: premium at or under the stop, half at +50%, the rest at +100%, seven days to expiry.</li>
+            <li>Prices are the unkind ones: bought at the ask, sold at the bid. A call nobody bought still counts, and none is removed for losing.</li>
+            <li>New section on the Options tab, <em>How the suggested calls have done</em>: closed, how many made money, the average as a share of the premium, $100 in each, what is still open, and the list. It says plainly when there are too few to mean anything. It starts empty; the market gate has been closed since it was built.</li>
+          </ul>
+        </div>
+      </div>
 
       <div class="log-entry">
         <div class="when">v3.40<br/>2026-12-02</div>

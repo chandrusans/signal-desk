@@ -54,6 +54,7 @@ export async function mockApi(page, opts = {}) {
     else if (name === 'crypto' && op === 'universe') body = { constituents: [{ symbol: 'BTC', name: 'Bitcoin' }, { symbol: 'ETH', name: 'Ethereum' }] };
     else if (name === 'crypto' && op === 'scan') body = { rows: [], btc: null };
     else if (name === 'options') body = { recommendations: [] };
+    else if (name === 'notify' && op === 'scorecard') body = o.scorecard || { ok: true, summary: { suggested: 0, open: 0, closed: 0, wins: 0, avgPct: null, per100: null, openAvgPct: null, since: null }, line: null, calls: [] };
     else if (name === 'notify') body = { ok: false, error: 'not set up in tests' };
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   });

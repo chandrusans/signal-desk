@@ -273,3 +273,23 @@ test('Dashboard: the link in an order ticket fills in the position; nothing is a
   expect(await stored(page, 'sd-portfolio-v1')).toHaveLength(1);
   expect(errors).toEqual([]);
 });
+
+test('Options: the suggested-call record says when it is empty, and shows results with a small-sample warning', async ({ page }) => {
+  const errors = watchErrors(page);
+  await mockApi(page);
+  await page.goto('/options');
+  await expect(page.locator('#scorecard')).toContainText('No call has been suggested yet.');
+  await expect(page.locator('#score-aside')).toHaveText('nothing suggested yet');
+
+  await mockApi(page, { scorecard: { ok: true, summary: { suggested: 3, open: 1, closed: 2, wins: 1, avgPct: 23.1, bestPct: 103.8, worstPct: -57.7, per100: 46, openAvgPct: 3.8, since: '2026-12-03' }, line: 'x',
+    calls: [{ t: 'JNJ', date: '2026-12-08', strike: 150, exp: '2027-01-15', paid: 1.3, open: true, halved: false, retPct: 3.8 }, { t: 'DIS', date: '2026-12-04', strike: 110, exp: '2026-12-31', paid: 1.3, open: false, why: '+100% target', closedOn: '2026-12-08', retPct: 103.8 }, { t: 'KMI', date: '2026-12-03', strike: 35, exp: '2026-12-31', paid: 1.3, open: false, why: 'stop: premium halved', closedOn: '2026-12-07', retPct: -57.7 }] } });
+  await page.reload();
+  const sc = page.locator('#scorecard');
+  await expect(page.locator('#score-aside')).toHaveText('3 suggested since 2026-12-03');
+  await expect(sc.locator('.score-cell', { hasText: 'Made money' })).toContainText('1 of 2');
+  await expect(sc.locator('.score-cell', { hasText: 'Average' })).toContainText('+23.1%');
+  await expect(sc).toContainText('Only 2 closed so far.');
+  await expect(sc.locator('table.score tbody tr')).toHaveCount(3);
+  await expect(sc.locator('table.score tbody tr').nth(2)).toContainText('stop: premium halved · 2026-12-07');
+  expect(errors).toEqual([]);
+});

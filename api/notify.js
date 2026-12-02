@@ -39,6 +39,8 @@ import { evaluate, evaluatePositions, fetchAlertData, fetchPositionContext, useS
 
 import { orderTicket, cleanAccount, pickCall, DEFAULT_ACCOUNT } from '../ticket.js';
 import { eveningDue, nyClock, splitInstant, queueDigest, digestLines } from '../daily.js';
+import { addCalls, markCall, callReturn, scoreSummary, scoreLine } from '../scorecard.js';
+import { occSymbol } from '../record.js';
 import { gated, authOp, ownFetch } from './_gate.js';
 const BLOB_PATH = 'signal-desk/alerts-state.json';
 const MAX_PER_RUN = 6;                 // per channel per run; the rest are summarised
@@ -158,6 +160,27 @@ export async function attachCalls(fired, { base, fetchFn = fetch, max = 6, timeo
   let n = 0;
   for (const a of entries) { const c = pickCall(recs, a.ticker); if (c) { a.call = c; n++; } }
   return n;
+}
+
+/**
+ * The evening look at every open suggested call (scorecard.js): today's quote for each, then the
+ * ticket's own sell rules. If the quote service cannot be reached at all, nothing is changed, so a
+ * bad night is not written into the record as missing prices.
+ */
+export async function markCalls(records, date, { base, fetchFn = fetch } = {}) {
+  const open = (records || []).filter((r) => r.open);
+  if (!open.length) return records || [];
+  const occ = (r) => occSymbol(r.t, r.exp, 'CALL', r.strike);
+  const quotes = {}; let answered = false;
+  const symbols = [...new Set(open.map(occ))];
+  for (let i = 0; i < symbols.length; i += 25) {
+    try {
+      const r = await fetchFn(`${base}/api/option-quote?occ=${encodeURIComponent(symbols.slice(i, i + 25).join(','))}`, { cache: 'no-store', signal: AbortSignal.timeout(20000) });
+      if (r.ok) { Object.assign(quotes, (await r.json()).quotes || {}); answered = true; }
+    } catch { /* this batch stays unanswered */ }
+  }
+  if (!answered) return records;
+  return records.map((r) => (r.open ? markCall(r, quotes[occ(r)] || null, date) : r));
 }
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -316,6 +339,15 @@ async function handler(req, res) {
     return;
   }
 
+  // The record of the calls the buy alerts suggested (scorecard.js). No key: it holds no account data,
+  // and the app lock, when on, covers it like every other page.
+  if (op === 'scorecard') {
+    const calls = (await loadState()).calls || [];
+    res.status(200).json({ ok: true, summary: scoreSummary(calls), line: scoreLine(calls),
+      calls: calls.slice(-100).reverse().map((r) => ({ t: r.t, strategy: r.strategy, date: r.date, strike: r.strike, exp: r.exp, paid: r.paid, last: r.last, open: r.open, halved: r.halved, why: r.why || null, closedOn: r.closedOn || null, retPct: +(callReturn(r) * 100).toFixed(1) })) });
+    return;
+  }
+
   if (op === 'status') {
     const state = await loadState();
     if (state.syncKey && !(await same(req.query.syncKey, state.syncKey))) { res.status(403).json({ ok: false, error: 'syncKey mismatch' }); return; }
@@ -387,6 +419,7 @@ async function handler(req, res) {
     const fresh = await loadState();
     fresh.engine = mem.data;
     if (later.length) fresh.digest = queueDigest(fresh.digest, later);
+    if (fired.some((a) => a.type === 'entry' && a.call)) fresh.calls = addCalls(fresh.calls, fired, nyClock().date);   // the forward test of the suggested calls
     if (brokerRun) fresh.broker = { ...brokerRun.broker, enabled: fresh.broker?.enabled ?? true };     // keep a switch flipped mid-run
     if (dead.size) fresh.push = (fresh.push || []).filter((d) => !dead.has(d.endpoint));       // devices the push service says are gone
     if (slow) { fresh.slow = state.slow; fresh.slowAt = state.slowAt; }
@@ -409,9 +442,12 @@ async function handler(req, res) {
     const dead = new Set();
     let report = {};
     if (d.count) report = await broadcast(state, `🗞 Today's other alerts: ${d.count}`, `${d.lines.join('\n')}\n${APP_URL}/alerts\n— Signal Desk`, `${d.count} news, rating and other items today. Open Alerts to read them.`, '/alerts', dead);
+    const clock = nyClock();
+    const marked = clock.dow <= 5 ? await markCalls(state.calls, clock.date, { base: APP_URL, fetchFn: ownFetch }) : state.calls;
     const fresh = await loadState();                         // a run may have landed meanwhile: touch only our own fields
+    if (marked && marked.length) { const byId = new Map(marked.map((r) => [r.id, r])); fresh.calls = (fresh.calls || []).map((r) => byId.get(r.id) || r); }
     fresh.digest = (fresh.digest || []).slice(taken);
-    fresh.eveningSentFor = nyClock().date;
+    fresh.eveningSentFor = clock.date;
     if (dead.size) fresh.push = (fresh.push || []).filter((x) => !dead.has(x.endpoint));
     fresh.lastEvening = { at: Date.now(), items: d.count, delivered: report };
     await saveState(fresh);

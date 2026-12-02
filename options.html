@@ -147,6 +147,19 @@
 
   /* Section head */
   .section-head { display: flex; justify-content: space-between; align-items: baseline; margin: 24px 0 14px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); }
+  .scorecard { margin: 0 0 28px; }
+  .scorecard p { font-size: 15px; line-height: 1.5; color: var(--ink-2); margin: 0 0 12px; max-width: 760px; }
+  .score-cells { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0 0 16px; }
+  .score-cell { background: var(--panel); border-radius: 14px; padding: 12px 14px; }
+  .score-cell .k { font-size: 12px; color: var(--ink-3); }
+  .score-cell .v { font-size: 22px; font-weight: 600; color: var(--ink); margin-top: 2px; }
+  .score-cell .v.up { color: var(--signal); } .score-cell .v.down { color: var(--risk); }
+  table.score { width: 100%; border-collapse: collapse; font-size: 14px; }
+  table.score th, table.score td { text-align: left; padding: 8px 10px 8px 0; border-bottom: 1px solid var(--rule); color: var(--ink-2); }
+  table.score th { font-size: 12px; color: var(--ink-3); font-weight: 600; }
+  table.score td.num { font-variant-numeric: tabular-nums; }
+  table.score td.up { color: var(--signal); } table.score td.down { color: var(--risk); }
+  @media (max-width: 640px) { table.score th:nth-child(3), table.score td:nth-child(3) { display: none; } }
   .section-head h2 { font-family: var(--serif); font-size: 22px; font-weight: 600; letter-spacing: -0.01em; margin: 0; }
   .section-head .aside { font-family: var(--mono); font-size: 12px; color: var(--ink-3); }
 
@@ -494,6 +507,12 @@
   <div class="picks" id="picks">
     <div class="loading-state"><strong>Loading options chain from NASDAQ…</strong><br/>~5 seconds per ticker</div>
   </div>
+
+  <div class="section-head">
+    <h2>How the suggested calls have done</h2>
+    <span class="aside" id="score-aside">loading…</span>
+  </div>
+  <div class="scorecard" id="scorecard"></div>
 
   <div class="disclosure">
     <h4>Not investment advice — read this before trading options</h4>
@@ -844,6 +863,41 @@ import { ask, confirmBox, notify, showCopy } from './dialog.js';
       });
     });
   }
+
+  // ---- The record of the calls the buy alerts suggested (scorecard.js, kept by the server) ----
+  async function loadScorecard() {
+    const box = document.getElementById('scorecard'), aside = document.getElementById('score-aside');
+    const esc = (x) => String(x ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const sign = (x) => `${x >= 0 ? '+' : ''}${x}%`, cls = (x) => (x > 0 ? 'up' : x < 0 ? 'down' : '');
+    const how = '<p>Each call a buy alert suggests is written down when the alert goes out: bought at the ask, followed once a day after the close, and sold at the bid when one of the ticket\'s own rules fires (premium halves, +50%, +100%, seven days to expiry). Nobody has to buy it for it to count, and none is dropped for going badly.</p>';
+    try {
+      const d = await (await fetch('/api/notify?op=scorecard', { cache: 'no-store' })).json();
+      if (!d.ok) throw new Error(d.error || 'not available');
+      const s = d.summary;
+      if (!s.suggested) {
+        aside.textContent = 'nothing suggested yet';
+        box.innerHTML = `<p><strong>No call has been suggested yet.</strong> The record starts with the next buy alert that mentions one.</p>${how}<p>Until then the only evidence is the sample test in the Handbook: 93 past signals, no measurable edge.</p>`;
+        return;
+      }
+      aside.textContent = `${s.suggested} suggested since ${s.since}`;
+      const cell = (k, v, c = '') => `<div class="score-cell"><div class="k">${k}</div><div class="v ${c}">${v}</div></div>`;
+      const few = s.closed < 30 ? `<p><strong>${s.closed ? `Only ${s.closed} closed so far.` : 'None has closed yet.'}</strong> Fewer than about 30 closed calls say very little; the average can swing on one trade.</p>` : '';
+      box.innerHTML = `<div class="score-cells">
+          ${cell('Closed', s.closed)}
+          ${cell('Made money', s.closed ? `${s.wins} of ${s.closed}` : '—')}
+          ${cell('Average, of the premium', s.closed ? sign(s.avgPct) : '—', s.closed ? cls(s.avgPct) : '')}
+          ${cell('$100 in each closed call', s.closed ? `${s.per100 >= 0 ? '+' : '−'}$${Math.abs(s.per100)}` : '—', s.closed ? cls(s.per100) : '')}
+          ${cell('Still open', s.open ? `${s.open} at ${sign(s.openAvgPct)}` : '0')}
+        </div>${few}${how}
+        <table class="score"><thead><tr><th>Suggested</th><th>Call</th><th>Paid</th><th>Now / result</th><th>Ended</th></tr></thead><tbody>
+        ${d.calls.slice(0, 25).map((r) => `<tr><td>${esc(r.date)}</td><td>${esc(r.t)} $${esc(r.strike)} · ${esc(r.exp)}</td><td class="num">$${Number(r.paid).toFixed(2)}</td><td class="num ${cls(r.retPct)}">${sign(r.retPct)}</td><td>${r.open ? (r.halved ? 'open, half sold at +50%' : 'open') : `${esc(r.why)} · ${esc(r.closedOn)}`}</td></tr>`).join('')}
+        </tbody></table>`;
+    } catch (e) {
+      aside.textContent = 'not available';
+      box.innerHTML = `<p>The record is kept by the alert server and could not be read just now${/storage|not set up|synced/i.test(e.message) ? ' (phone alerts are not set up on the server)' : ''}.</p>${how}`;
+    }
+  }
+  loadScorecard();
 
   document.getElementById('refresh-now').addEventListener('click', pull);
   pull();
