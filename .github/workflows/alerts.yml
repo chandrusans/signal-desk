@@ -54,6 +54,9 @@ jobs:
             # "nothing synced yet" is a valid state before the user's first sync, not a failure
             if echo "$out" | grep -Eq '"ok":true|nothing synced yet'; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
             echo "$(date -u +%H:%M:%S)Z $line"
+            # The evening message (the day's digest). The app sends it once, after the US close; every other call is a no-op.
+            eve=$(curl -sS --max-time 90 -H "Authorization: Bearer $RUN_KEY" "$APP_URL/api/notify?op=daily" 2>/dev/null || true)
+            if echo "$eve" | grep -q '"sent":true'; then echo "$(date -u +%H:%M:%S)Z evening message $(echo "$eve" | jq -c '{items, delivered}' 2>/dev/null)"; fi
             # New York clock decides the pace, so summer and winter time need no edit here.
             now=$(TZ=America/New_York date +%u%H%M); dow=${now:0:1}; hm=$((10#${now:1}))
             if [ "$dow" -le 5 ] && [ "$hm" -ge 925 ] && [ "$hm" -le 1605 ]; then pause=300; else pause=1800; fi

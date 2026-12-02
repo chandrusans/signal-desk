@@ -1050,6 +1050,7 @@
 
       <h3>Alert types</h3>
       <div id="toggles"></div>
+      <label class="tog" style="margin-top:8px;"><span>🗞 One evening digest on the phone<span class="k">buy and sell alerts still arrive at once</span></span><input type="checkbox" id="digest-on"/></label>
 
       <h3>Watchlist <span style="font-weight:400;color:var(--ink-3);">· <span id="watch-n">0</span></span></h3>
       <div class="watch" id="watch"></div>
@@ -1230,6 +1231,8 @@ import { ask, confirmBox, notify as say } from '/dialog.js';   // `notify` is al
     $('toggles').innerHTML = Object.entries(TYPES).map(([k, v]) => `
       <label class="tog"><span>${v.icon} ${v.label}<span class="k">${k}</span></span><input type="checkbox" data-k="${k}" ${settings.enabled[k] ? 'checked' : ''}/></label>`).join('');
     $('toggles').querySelectorAll('input').forEach((i) => i.addEventListener('change', () => { settings.enabled[i.dataset.k] = i.checked; setSettings(settings); renderFeed(); scheduleSync(); }));
+    const dg = $('digest-on'); dg.checked = settings.digest !== false;
+    dg.onchange = () => { settings.digest = dg.checked; setSettings(settings); scheduleSync(); };
   }
   function renderWatch() {
     $('watch-n').textContent = watch.length;

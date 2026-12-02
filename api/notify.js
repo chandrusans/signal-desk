@@ -38,6 +38,7 @@ import { runBroker, brokerStatus, keyProblem } from './_alpaca.js';
 import { evaluate, evaluatePositions, fetchAlertData, fetchPositionContext, useStore, memoryStore, TYPES, DEFAULT_SETTINGS } from '../alerts.js';
 
 import { orderTicket, cleanAccount, pickCall, DEFAULT_ACCOUNT } from '../ticket.js';
+import { eveningDue, nyClock, splitInstant, queueDigest, digestLines } from '../daily.js';
 import { gated, authOp, ownFetch } from './_gate.js';
 const BLOB_PATH = 'signal-desk/alerts-state.json';
 const MAX_PER_RUN = 6;                 // per channel per run; the rest are summarised
@@ -107,6 +108,16 @@ export const fmtAlert = (a, account = DEFAULT_ACCOUNT, ticket = orderTicket(a, a
   text: `${a.body}${ticket ? `\n\n${ticket}` : ''}${a.link ? `\n${a.link.startsWith('/') ? 'https://signal-desk-virid.vercel.app' + a.link : a.link}` : ''}\n— Signal Desk`,
   prio: a.severity === 'high' ? 'high' : 'default',
 });
+
+/** One free-form message to every channel (the evening message). Push gets the short line. */
+async function broadcast(state, title, text, short, link = '/alerts', dead = null) {
+  const report = {};
+  for (const ch of channelsOf(state, dead)) {
+    try { const r = await ch.send(title, text, 'default', { body: short, link }); report[ch.name] = r.ok ? { sent: 1, failed: 0 } : { sent: 0, failed: 1, lastDetail: redact(r.detail) }; }
+    catch (e) { report[ch.name] = { sent: 0, failed: 1, lastDetail: redact(e.message) }; }
+  }
+  return report;
+}
 
 async function deliver(state, alerts, dead = null) {
   const chans = channelsOf(state, dead);
@@ -246,7 +257,7 @@ async function handler(req, res) {
     if (body.account) { const acct = cleanAccount(body.account); if (acct) next.account = acct; }     // the Swing tab's size and risk, for order tickets
     if (body.settings && typeof body.settings === 'object') {
       const en = {}; for (const key of Object.keys(DEFAULT_SETTINGS.enabled)) en[key] = key in (body.settings.enabled || {}) ? !!body.settings.enabled[key] : DEFAULT_SETTINGS.enabled[key];
-      next.settings = { ...DEFAULT_SETTINGS, enabled: en, ...(typeof body.settings.minSeverity === 'string' ? { minSeverity: body.settings.minSeverity.slice(0, 10) } : {}) };
+      next.settings = { ...DEFAULT_SETTINGS, enabled: en, digest: body.settings.digest !== false, ...(typeof body.settings.minSeverity === 'string' ? { minSeverity: body.settings.minSeverity.slice(0, 10) } : {}) };
     }
     if (body.channels && typeof body.channels === 'object') {
       next.channels = next.channels || {};
@@ -367,23 +378,48 @@ async function handler(req, res) {
           fired.push({ id: `broker:${a.kind}:${a.symbol}:${a.at}`, type: 'position', severity: a.kind === 'stop' ? 'medium' : 'high', title: `Paper account: ${a.kind === 'buy' ? 'bought' : a.kind === 'sell' ? 'sold' : 'stop moved'} ${a.symbol}`, body: a.text, link: '/swing' });
       } catch (e) { brokerRun = { broker: { ...state.broker, lastRun: { at: Date.now(), ok: false, note: redact(e.message) } }, summary: 'error' }; }
     }
+    // Orders go out now; the rest waits for the evening message (daily.js), unless the digest is off.
+    const { now: instant, later } = splitInstant(fired, pf.map((p) => p.underlying || p.ticker), settings.digest !== false);
     const dead = new Set();
-    const report = await deliver(state, fired, dead);
+    const report = await deliver(state, instant, dead);
     // A sync may have landed while this run was fetching (up to 60 s). Re-read and write
     // only the runner's own fields so the user's watchlist / channels are never reverted.
     const fresh = await loadState();
     fresh.engine = mem.data;
+    if (later.length) fresh.digest = queueDigest(fresh.digest, later);
     if (brokerRun) fresh.broker = { ...brokerRun.broker, enabled: fresh.broker?.enabled ?? true };     // keep a switch flipped mid-run
     if (dead.size) fresh.push = (fresh.push || []).filter((d) => !dead.has(d.endpoint));       // devices the push service says are gone
     if (slow) { fresh.slow = state.slow; fresh.slowAt = state.slowAt; }
-    fresh.lastRun = { at: Date.now(), ms: Date.now() - t0, watch: watch.length, positions: pf.length, fired: fired.length, delivered: report, sourcesDown: data?.failed || 0, ...(brokerRun ? { broker: brokerRun.summary } : {}) };
+    fresh.lastRun = { at: Date.now(), ms: Date.now() - t0, watch: watch.length, positions: pf.length, fired: fired.length, queued: later.length, delivered: report, sourcesDown: data?.failed || 0, ...(brokerRun ? { broker: brokerRun.summary } : {}) };
     await saveState(fresh);
     // Alert text stays out of the response by default: the scheduler's log is public.
     res.status(200).json({ ok: true, ...fresh.lastRun, ...(req.query.verbose === '1' ? { alerts: fired.map((a) => `${a.type}:${a.ticker}`) } : {}) });
     return;
   }
 
-  res.status(400).json({ error: 'Pass ?op=sync (POST) | run (GET, bearer RUN_KEY) | test (POST) | status (GET)' });
+  // The evening message: everything that waited, in one. Called on every tick by the same timer as
+  // `run`; it does nothing until ten past four New York time, and then once.
+  if (op === 'daily') {
+    if (!process.env.RUN_KEY || !(await same(bearer(req), process.env.RUN_KEY))) { res.status(403).json({ ok: false, error: 'bad key' }); return; }
+    const state = await loadState();
+    if (!state.syncKey) { res.status(200).json({ ok: false, error: 'nothing synced yet' }); return; }
+    if (!eveningDue(state)) { res.status(200).json({ ok: true, sent: false }); return; }
+    const taken = (state.digest || []).length;
+    const d = digestLines(state.digest, Object.fromEntries(Object.entries(TYPES).map(([k, v]) => [k, v.icon])));
+    const dead = new Set();
+    let report = {};
+    if (d.count) report = await broadcast(state, `🗞 Today's other alerts: ${d.count}`, `${d.lines.join('\n')}\n${APP_URL}/alerts\n— Signal Desk`, `${d.count} news, rating and other items today. Open Alerts to read them.`, '/alerts', dead);
+    const fresh = await loadState();                         // a run may have landed meanwhile: touch only our own fields
+    fresh.digest = (fresh.digest || []).slice(taken);
+    fresh.eveningSentFor = nyClock().date;
+    if (dead.size) fresh.push = (fresh.push || []).filter((x) => !dead.has(x.endpoint));
+    fresh.lastEvening = { at: Date.now(), items: d.count, delivered: report };
+    await saveState(fresh);
+    res.status(200).json({ ok: true, sent: d.count > 0, items: d.count, delivered: report });
+    return;
+  }
+
+  res.status(400).json({ error: 'Pass ?op=sync (POST) | run (GET, bearer RUN_KEY) | daily (GET, bearer RUN_KEY) | test (POST) | status (GET)' });
 }
 
 // Behind the app lock when one is set (see ../gate.js).

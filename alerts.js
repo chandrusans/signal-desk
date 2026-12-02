@@ -75,7 +75,8 @@ export const TYPES = {
   position:  { label: 'Your position',    icon: '💼' },
 };
 
-export const DEFAULT_SETTINGS = { enabled: Object.fromEntries(Object.keys(TYPES).map((k) => [k, true])), notify: false, minInsiderValue: 100000, minInsiderSell: 1000000 };
+export const DEFAULT_SETTINGS = { enabled: Object.fromEntries(Object.keys(TYPES).map((k) => [k, true])), notify: false, minInsiderValue: 100000, minInsiderSell: 1000000,
+  digest: true };   // phone: buy and sell alerts at once, the rest in one message after the close (daily.js)
 
 export function getSettings() { return { ...DEFAULT_SETTINGS, ...load(LS.settings, {}), enabled: { ...DEFAULT_SETTINGS.enabled, ...(load(LS.settings, {}).enabled || {}) } }; }
 export function setSettings(s) { save(LS.settings, s); }
