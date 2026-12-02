@@ -118,13 +118,19 @@ export function bookUnion(portfolio = []) { return [...(portfolio || []), ...get
  * device that only joined an existing link, unless device sync makes its lists the shared ones.
  * @returns true when something was sent
  */
+/** The Swing tab's account numbers, as an order ticket needs them (ticket.js). */
+export function swingAccount(storage = globalThis.localStorage) {
+  const num = (k, d) => { try { const v = parseFloat(storage.getItem(k)); return v > 0 ? v : d; } catch { return d; } };
+  let fractional = true; try { fractional = storage.getItem('sd-swing-fractional') !== '0'; } catch { /* default */ }
+  return { capital: num('sd-swing-capital', 1000), riskPct: num('sd-swing-risk', 1), fractional };
+}
 export async function syncWatchToServer({ storage = globalThis.localStorage, fetchFn = (...a) => globalThis.fetch(...a), deviceSyncOn = () => !!(globalThis.window?.sdSync && globalThis.window.sdSync.state()) } = {}) {
   let key = ''; try { key = storage.getItem('sd-sync-key-v1') || ''; } catch { /* no storage */ }
   if (!key) return false;
   try { if (storage.getItem('sd-sync-follower') === '1' && !deviceSyncOn()) return false; } catch { /* treat as owner */ }
   let dash = []; try { dash = JSON.parse(storage.getItem('sd-portfolio-v1') || '[]'); } catch { /* empty */ }
   try {
-    await fetchFn('/api/notify?op=sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ syncKey: key, watch: watchUnion().slice(0, 30), settings: getSettings(), portfolio: bookUnion(Array.isArray(dash) ? dash : []) }) });
+    await fetchFn('/api/notify?op=sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ syncKey: key, watch: watchUnion().slice(0, 30), settings: getSettings(), portfolio: bookUnion(Array.isArray(dash) ? dash : []), account: swingAccount(storage) }) });
     return true;
   } catch { return false; }                                  // the next change retries
 }
@@ -193,7 +199,7 @@ export function evaluate(tickers, data, settings = getSettings()) {
     if (s && s.cls !== 'crypto' && data.gate) {
       const sig = signalFor(s, { regime: data.gate.vix != null ? applySpyTrend(regime(data.gate.vix), data.gate.spyAbove50) : null, macroLevel: data.gate.macroLevel || null,
         nextEarnings: data.next ? (t in data.next ? data.next[t] : null) : undefined, lastEarnings: e || null });
-      if (sig.action === 'BUY') { const al = entryAlert(t, sig, today); fire('entry', t, `${sig.strategy}:${today}`, al.title, al.body, { severity: 'high', link: '/swing', strategy: sig.strategy }); }
+      if (sig.action === 'BUY') { const al = entryAlert(t, sig, today); fire('entry', t, `${sig.strategy}:${today}`, al.title, al.body, { severity: 'high', link: '/swing', strategy: sig.strategy, plan: al.plan }); }
     }
 
     // 1. big move — one alert per ticker per day per direction
@@ -320,7 +326,9 @@ export function evaluatePositions(portfolio, ctxByPos, settings = getSettings())
     out.push({ id: key, type: 'position', ticker: pos.ticker, ts: now, severity: v.severity,
       title: `${head}: ${name}`,
       body: `${v.reason} (${v.gainR >= 0 ? '+' : ''}${v.gainR.toFixed(1)}R, ${v.gainPct >= 0 ? '+' : ''}${v.gainPct.toFixed(1)}%, day ${v.daysHeld})`,
-      link: pos.book === 'swing' ? '/swing' : '/dashboard', action: v.action, rule: v.rule });
+      link: pos.book === 'swing' ? '/swing' : '/dashboard', action: v.action, rule: v.rule,
+      // what an order ticket needs (ticket.js): how many, at what price, and the contract if it is an option
+      order: { qty: pos.qty, price: v.price, buy: v.buy, R: v.R, ...(pos.isOption ? { option: { underlying: pos.underlying || pos.ticker, strike: pos.strike, type: pos.optionType, expiration: pos.expiration } } : {}) } });
   }
   save(LS.seen, seen);
   if (out.length) { const hist = load(LS.history, []); hist.unshift(...out); save(LS.history, hist.slice(0, MAX_HISTORY)); }

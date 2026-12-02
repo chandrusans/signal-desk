@@ -1183,7 +1183,7 @@
 
 
 <script type="module">
-import { TYPES, watchUnion, bookUnion, evaluate, evaluatePositions, fetchAlertData, fetchPositionContext, notify, requestPermission, registerWorker, getSettings, setSettings, getWatch, setWatch, getHistory, clearHistory } from '/alerts.js';
+import { TYPES, watchUnion, bookUnion, evaluate, evaluatePositions, fetchAlertData, fetchPositionContext, notify, requestPermission, registerWorker, getSettings, setSettings, getWatch, setWatch, getHistory, clearHistory, swingAccount } from '/alerts.js';
 import { classOf } from '/exits.js';
 import { ask, confirmBox, notify as say } from '/dialog.js';   // `notify` is already the browser-notification helper here
 
@@ -1330,7 +1330,7 @@ import { ask, confirmBox, notify as say } from '/dialog.js';   // `notify` is al
     // sync without one is a guaranteed 403 and an error line in the console on every load.
     if (!syncKey() && !interactive) return { ok: false, error: 'not set up on this device' };
     if (!interactive && isFollower()) return { ok: true, skipped: 'follower' };
-    const body = linkOnly ? { syncKey: syncKey() } : { syncKey: syncKey(), watch: watchUnion(watch).slice(0, 30), settings, portfolio: portfolio(), ...extra };
+    const body = linkOnly ? { syncKey: syncKey() } : { syncKey: syncKey(), watch: watchUnion(watch).slice(0, 30), settings, portfolio: portfolio(), account: swingAccount(), ...extra };
     try {
       let r = await fetch('/api/notify?op=sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       let d = await r.json();

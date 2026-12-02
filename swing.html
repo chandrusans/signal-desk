@@ -1800,9 +1800,9 @@ import { syncWatchToServer, getSettings, getHistory, getSwingWatch, setSwingWatc
     }
   });
 
-  $('sw-capital').addEventListener('change', () => { const v = parseNum($('sw-capital').value); if (v >= 100) { capital = v; try { localStorage.setItem('sd-swing-capital', String(v)); } catch {} renderAccount(); renderList(); renderScore(); } else $('sw-capital').value = capital; });
-  $('sw-risk').addEventListener('change', () => { riskPct = parseFloat($('sw-risk').value) || 1; try { localStorage.setItem('sd-swing-risk', String(riskPct)); } catch {} renderAccount(); renderList(); });
-  $('sw-frac').addEventListener('change', () => { fractional = $('sw-frac').checked; try { localStorage.setItem('sd-swing-fractional', fractional ? '1' : '0'); } catch {} renderList(); });
+  $('sw-capital').addEventListener('change', () => { const v = parseNum($('sw-capital').value); if (v >= 100) { capital = v; try { localStorage.setItem('sd-swing-capital', String(v)); } catch {} renderAccount(); renderList(); renderScore(); syncPhone(); } else $('sw-capital').value = capital; });
+  $('sw-risk').addEventListener('change', () => { riskPct = parseFloat($('sw-risk').value) || 1; try { localStorage.setItem('sd-swing-risk', String(riskPct)); } catch {} renderAccount(); renderList(); syncPhone(); });
+  $('sw-frac').addEventListener('change', () => { fractional = $('sw-frac').checked; try { localStorage.setItem('sd-swing-fractional', fractional ? '1' : '0'); } catch {} renderList(); syncPhone(); });
   $('sw-reset').addEventListener('click', async () => {
     if (!(await confirmBox(`Reset the paper account?\n\nThis deletes ${book.length} open paper trade${book.length === 1 ? '' : 's'} and ${journal.length} closed one${journal.length === 1 ? '' : 's'} on this device. Your list is kept.`, { ok: 'Reset', danger: true }))) return;
     book = []; journal = []; verdicts = {}; setSwingBook([]); saveJournal([]); syncPhone(); refresh();

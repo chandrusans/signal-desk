@@ -37,6 +37,7 @@ import { cleanSubscription, addDevice, removeDevice, vapidKeys, pushAll } from '
 import { runBroker, brokerStatus, keyProblem } from './_alpaca.js';
 import { evaluate, evaluatePositions, fetchAlertData, fetchPositionContext, useStore, memoryStore, TYPES, DEFAULT_SETTINGS } from '../alerts.js';
 
+import { orderTicket, cleanAccount, DEFAULT_ACCOUNT } from '../ticket.js';
 import { gated, authOp, ownFetch } from './_gate.js';
 const BLOB_PATH = 'signal-desk/alerts-state.json';
 const MAX_PER_RUN = 6;                 // per channel per run; the rest are summarised
@@ -99,9 +100,11 @@ function channelsOf(state, dead = null) {
   if (c.telegram?.token && c.telegram?.chatId) out.push({ name: 'telegram', send: (title, text) => sendTelegram(c.telegram, `${title}\n${text}`) });
   return out;
 }
-const fmtAlert = (a) => ({
+// A buy or exit alert also carries its order ticket (ticket.js): what to type into the broker,
+// tagged so the tickets can be found in the chat. Web Push shows the short body only.
+export const fmtAlert = (a, account = DEFAULT_ACCOUNT, ticket = orderTicket(a, account)) => ({
   title: `${TYPES[a.type]?.icon || '•'} ${a.title}`,
-  text: `${a.body}${a.link ? `\n${a.link.startsWith('/') ? 'https://signal-desk-virid.vercel.app' + a.link : a.link}` : ''}\n— Signal Desk`,
+  text: `${a.body}${ticket ? `\n\n${ticket}` : ''}${a.link ? `\n${a.link.startsWith('/') ? 'https://signal-desk-virid.vercel.app' + a.link : a.link}` : ''}\n— Signal Desk`,
   prio: a.severity === 'high' ? 'high' : 'default',
 });
 
@@ -116,7 +119,7 @@ async function deliver(state, alerts, dead = null) {
   for (const ch of chans) {
     let sent = 0, failed = 0, lastDetail = '';
     for (const a of head) {
-      const m = fmtAlert(a);
+      const m = fmtAlert(a, state.account);
       try { const r = await ch.send(m.title, m.text, m.prio, a); if (r.ok) sent++; else { failed++; lastDetail = redact(r.detail); } }
       catch (e) { failed++; lastDetail = redact(e.message); }
       await new Promise((r) => setTimeout(r, ch.name === 'whatsapp' ? 1500 : 200));   // CallMeBot is rate-limited
@@ -221,6 +224,7 @@ async function handler(req, res) {
     const next = { ...state, syncKey, syncedAt: Date.now() };
     if (Array.isArray(body.watch)) next.watch = body.watch.map((t) => String(t || '').toUpperCase().trim()).filter((t) => TICKER_RE.test(t)).slice(0, 30);
     if (Array.isArray(body.portfolio)) next.portfolio = body.portfolio.map(cleanPosition).filter(Boolean).slice(0, 100);
+    if (body.account) { const acct = cleanAccount(body.account); if (acct) next.account = acct; }     // the Swing tab's size and risk, for order tickets
     if (body.settings && typeof body.settings === 'object') {
       const en = {}; for (const key of Object.keys(DEFAULT_SETTINGS.enabled)) en[key] = key in (body.settings.enabled || {}) ? !!body.settings.enabled[key] : DEFAULT_SETTINGS.enabled[key];
       next.settings = { ...DEFAULT_SETTINGS, enabled: en, ...(typeof body.settings.minSeverity === 'string' ? { minSeverity: body.settings.minSeverity.slice(0, 10) } : {}) };
@@ -300,7 +304,10 @@ async function handler(req, res) {
     const chans = channelsOf(state);
     if (!chans.length) { res.status(200).json({ ok: false, error: 'no channel configured' }); return; }
     const out = {};
-    for (const ch of chans) { try { const r = await ch.send('✅ Signal Desk test', 'If you can read this on your phone, alerts will arrive here.\n— Signal Desk', 'high'); out[ch.name] = { ok: !!r.ok, ...(r.ok ? {} : { detail: redact(r.detail) }) }; } catch (e) { out[ch.name] = { ok: false, detail: redact(e.message) }; } }
+    // The test also shows what an order ticket looks like, so its layout and tag can be checked before a real one arrives.
+    const sample = orderTicket({ type: 'entry', ticker: 'XYZ', plan: { entry: 50, stop: 47.5, target: 56.25, sizeMult: 1 } }, state.account);
+    const testText = `If you can read this on your phone, alerts will arrive here.\n\nBuy and sell alerts end with an order ticket like this one (an example, not a signal):\n\n${sample}\n— Signal Desk`;
+    for (const ch of chans) { try { const r = await ch.send('✅ Signal Desk test', ch.name === 'push' ? 'If you can read this on your phone, alerts will arrive here.' : testText, 'high'); out[ch.name] = { ok: !!r.ok, ...(r.ok ? {} : { detail: redact(r.detail) }) }; } catch (e) { out[ch.name] = { ok: false, detail: redact(e.message) }; } }
     res.status(200).json({ ok: Object.values(out).some((r) => r.ok), results: out });
     return;
   }
