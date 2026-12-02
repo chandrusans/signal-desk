@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { orderTicket, cleanAccount, DEFAULT_ACCOUNT, TICKET_TAG } from '../ticket.js';
+import { orderTicket, cleanAccount, pickCall, DEFAULT_ACCOUNT, TICKET_TAG } from '../ticket.js';
 import { evaluate, evaluatePositions, useStore, memoryStore, DEFAULT_SETTINGS, swingAccount, syncWatchToServer } from '../alerts.js';
-import { fmtAlert } from '../api/notify.js';
+import { fmtAlert, attachCalls } from '../api/notify.js';
 
 const buy = (o = {}) => ({ type: 'entry', ticker: 'KMI', plan: { entry: 34.43, stop: 32.71, target: 38.73, timeStopDays: 15, sizeMult: 1 }, ...o });
 const lines = (t) => t.split('\n');
@@ -87,4 +87,36 @@ test('the Swing tab size and risk travel with the sync', async () => {
   let sent = null;
   await syncWatchToServer({ storage: storage({ 'sd-sync-key-v1': 'k1', 'sd-swing-capital': '2500' }), fetchFn: async (_u, init) => { sent = JSON.parse(init.body); return { ok: true }; }, deviceSyncOn: () => false });
   assert.deepEqual(sent.account, { capital: 2500, riskPct: 1, fractional: true });
+});
+
+const rec = (o = {}) => ({ underlying: 'KMI', underlyingPrice: 34.43, direction: 'CALL', horizon: 'short', strike: 35, expiration: '2026-12-18', dte: 24, mid: 1.25, bid: 1.2, ask: 1.3, spreadPct: 7.7, openInterest: 900, stopPremium: 0.63, exitTargets: [{ pct: 50, premium: 1.88 }, { pct: 100, premium: 2.5 }], score: 80, ...o });
+
+test('the call beside a buy: the best short-dated call for that stock, labelled untested, premium fully at risk', () => {
+  const recs = [rec({ horizon: 'long', dte: 200, expiration: '2027-06-18' }), rec({ underlying: 'DIS' }), rec({ dte: 16, strike: 37, mid: 0.11 }), rec({ strike: 38 }), rec(), rec({ strike: 36 })];
+  const c = pickCall(recs, 'KMI');
+  assert.deepEqual({ strike: c.strike, expiration: c.expiration, mid: c.mid, stop: c.stopPremium, t1: c.target1, t2: c.target2 }, { strike: 35, expiration: '2026-12-18', mid: 1.25, stop: 0.63, t1: 1.88, t2: 2.5 }, 'the first that fits: long-dated, other tickers, under 21 days and strikes over 5% away are passed over');
+  assert.equal(pickCall(recs, 'AAPL'), null); assert.equal(pickCall(null, 'KMI'), null);
+  assert.equal(pickCall([rec({ direction: 'PUT' })], 'KMI'), null, 'a buy alert never suggests a put');
+
+  const t = orderTicket(buy({ call: c }), { capital: 20000, riskPct: 1, fractional: false });
+  const block = t.split('\n\n')[1].split('\n');
+  assert.match(block[0], /^Or a call instead of the shares\. Untested: in a 93-trade sample, calls bought on these signals showed no edge\.$/);
+  assert.equal(block[1], 'BUY TO OPEN 1 contract KMI $35.00 call exp 2026-12-18 (24 days) · limit near $1.25 a share (bid $1.20, ask $1.30)');
+  assert.equal(block[2], "That is about $125 of premium, within this account's $200 a trade. All of it can be lost.");
+  assert.equal(block[3], 'Sell if the premium closes at or under $0.63; sell half at $1.88, the rest at $2.50; never hold inside 7 days of expiry.');
+  assert.match(orderTicket(buy({ call: c }), { capital: 1000, riskPct: 1, fractional: true }), /One contract is about \$125, more than this account's \$10\.00 a trade\. All of it can be lost\./);
+  assert.match(orderTicket(buy({ call: c }), { capital: 100000, riskPct: 1, fractional: true }), /BUY TO OPEN 8 contracts KMI/);
+  assert.doesNotMatch(orderTicket(buy()), /call instead/, 'no chain, no call lines');
+});
+
+test('the runner asks the Options endpoint once for the tickers that fired, and survives it failing', async () => {
+  const fired = [buy(), buy({ ticker: 'DIS' }), { type: 'news', ticker: 'KMI' }, { type: 'position', ticker: 'KMI', order: { qty: 1 } }];
+  let url = null;
+  const n = await attachCalls(fired, { base: 'https://app.example', fetchFn: async (u) => { url = u; return { ok: true, json: async () => ({ recommendations: [rec()] }) }; } });
+  assert.equal(n, 1); assert.equal(fired[0].call.strike, 35); assert.equal(fired[1].call, undefined, 'no chain for DIS: share ticket only');
+  assert.equal(url, 'https://app.example/api/options?tickers=KMI%2CDIS&directions=KMI%3ACALL%2CDIS%3ACALL&perTicker=10&limit=40');
+  assert.equal(fired[2].call, undefined); assert.equal(fired[3].call, undefined);
+  const again = [buy()];
+  assert.equal(await attachCalls(again, { base: 'x', fetchFn: async () => { throw new Error('down'); } }), 0); assert.equal(again[0].call, undefined);
+  assert.equal(await attachCalls([{ type: 'news' }], { base: 'x', fetchFn: async () => { throw new Error('must not be called'); } }), 0);
 });

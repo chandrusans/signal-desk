@@ -31,6 +31,38 @@ const contracts = (q) => `${qtyText(q)} contract${q === 1 ? '' : 's'}`;
 const optionName = (o) => `${o.underlying} ${px(o.strike)} ${String(o.type || '').toLowerCase()}${o.expiration ? ` exp ${o.expiration}` : ''}`.replace(/\s+/g, ' ').trim();
 const head = `${TICKET_TAG} · you place it`;
 
+/**
+ * From the Options endpoint's answer (best first), the call a buy alert may mention: the highest-scoring
+ * call on that stock that is at least 21 days from expiry and struck within 5% of the share price.
+ * That is the kind of contract the sample test priced; a cheap far-out-of-the-money call that
+ * expires in two weeks can score well on liquidity alone and is not suggested. Null when none fits.
+ */
+export function pickCall(recommendations, ticker) {
+  const fits = (x) => x && x.underlying === ticker && x.direction === 'CALL' && x.mid > 0 && x.strike > 0 && x.expiration
+    && x.dte >= 21 && x.dte <= 55 && x.underlyingPrice > 0 && x.strike / x.underlyingPrice >= 0.95 && x.strike / x.underlyingPrice <= 1.05;
+  const r = (recommendations || []).find(fits);
+  if (!r) return null;
+  return { strike: r.strike, expiration: r.expiration, dte: r.dte, mid: r.mid, bid: r.bid, ask: r.ask, spreadPct: r.spreadPct, openInterest: r.openInterest,
+    stopPremium: r.stopPremium ?? +(r.mid * 0.5).toFixed(2), target1: r.exitTargets?.[0]?.premium ?? +(r.mid * 1.5).toFixed(2), target2: r.exitTargets?.[1]?.premium ?? +(r.mid * 2).toFixed(2) };
+}
+
+/** The call a buy alert mentions beside the shares. Says plainly that it is untested and that the whole premium is at risk. */
+function callBlock(ticker, c, acct, sizeMult = 1) {
+  if (!c || !(c.mid > 0)) return null;
+  const perContract = c.mid * 100, budget = acct.capital * (acct.riskPct / 100) * sizeMult;
+  const n = Math.floor(budget / perContract + 1e-9);
+  const quote = c.bid > 0 && c.ask > 0 ? ` (bid ${px(c.bid)}, ask ${px(c.ask)})` : '';
+  const size = n >= 1
+    ? `That is about ${usd(n * perContract)} of premium, within this account's ${usd(budget)} a trade.`
+    : `One contract is about ${usd(perContract)}, more than this account's ${usd(budget)} a trade.`;
+  return [
+    'Or a call instead of the shares. Untested: in a 93-trade sample, calls bought on these signals showed no edge.',
+    `BUY TO OPEN ${n >= 1 ? contracts(n) : '1 contract'} ${optionName({ underlying: ticker, strike: c.strike, type: 'call', expiration: c.expiration })}${c.dte != null ? ` (${c.dte} days)` : ''} · limit near ${px(c.mid)} a share${quote}`,
+    `${size} All of it can be lost.`,
+    `Sell if the premium closes at or under ${px(c.stopPremium)}; sell half at ${px(c.target1)}, the rest at ${px(c.target2)}; never hold inside 7 days of expiry.`,
+  ].join('\n');
+}
+
 /** A buy alert → the buy ticket, sized for the account. */
 function buyTicket(a, account) {
   const p = a.plan;
@@ -40,16 +72,18 @@ function buyTicket(a, account) {
   const stopPct = ((p.entry - p.stop) / p.entry) * 100;
   const exits = `Stop-loss ${px(p.stop)} (−${stopPct.toFixed(1)}%) · ${p.target > 0 ? `target ${px(p.target)}` : 'no target: sell on the first close above the 5-day average'}`;
   const sizedFor = `Sized for a ${usd(acct.capital)} account risking ${acct.riskPct}% a trade (set on the Swing tab).`;
+  const call = callBlock(a.ticker, a.call, acct, p.sizeMult ?? 1);
+  const callPart = call ? `\n\n${call}` : '';
   if (!s || !s.feasible) {
     const perShare = p.entry - p.stop;
-    return [head, `BUY ${a.ticker}: one share risks ${usd(perShare)}, more than this account's ${usd(acct.capital * (acct.riskPct / 100) * (p.sizeMult ?? 1))} a trade. Skip it, or use fractional shares.`, exits, sizedFor].join('\n');
+    return [head, `BUY ${a.ticker}: one share risks ${usd(perShare)}, more than this account's ${usd(acct.capital * (acct.riskPct / 100) * (p.sizeMult ?? 1))} a trade. Skip it, or use fractional shares.`, exits, sizedFor].join('\n') + callPart;
   }
   const capped = s.cappedBy === 'concentration' ? ' Capped at 25% of the account in one name.' : '';
   return [head,
     `BUY ${shares(s.qty)} ${a.ticker} · limit ${px(p.entry)}`,
     exits,
     `About ${usd(s.notional)} of stock, about ${usd(s.risk)} lost if stopped.${capped}`,
-    sizedFor].join('\n');
+    sizedFor].join('\n') + callPart;
 }
 
 /** A position alert → sell all, sell half, or move the stop. Watch-only alerts carry no ticket. */

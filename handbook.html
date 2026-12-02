@@ -495,7 +495,7 @@
 <div class="shell">
   <header class="masthead">
     <div>
-      <div class="kicker">Signal Desk · Handbook · v3.35</div>
+      <div class="kicker">Signal Desk · Handbook · v3.36</div>
       <h1 class="brand">A beginner's field guide to <em>the desk.</em></h1>
     </div>
     <div class="meta">
@@ -1362,7 +1362,8 @@
       <ul>
         <li><strong>Buy:</strong> <em>BUY 58 shares KMI · limit $34.43</em>, then the stop-loss and target, the cost of the shares and the amount lost if the stop is hit. The size comes from the <em>Paper capital</em>, <em>Risk per trade</em> and <em>Fractional shares</em> settings on the Swing tab, so set those to the account you actually trade. It does not know what else you hold: check free cash and open risk before placing it.</li>
         <li><strong>Sell:</strong> <em>SELL all 10 shares KMI · market order</em>, or half when the rule is a first target, or <em>MOVE THE STOP up to $36.15</em> when a winner earns a higher stop.</li>
-        <li><strong>Options you track:</strong> <em>SELL TO CLOSE 1 contract AAPL $350 call exp 2026-12-18 · limit near $3.40</em>. Option tickets always say limit, never market. There are no option <em>buy</em> alerts: the Options tab is a ranked list, and the sample test in the changelog found no edge to alert on.</li>
+        <li><strong>A call beside the buy.</strong> When the stock has a liquid option chain, the buy ticket adds a second block: <em>Or a call instead of the shares</em>, with the contract, a limit near the mid price, the bid and ask, what one contract costs against your risk per trade, and the option sell rules (premium halves, +50%, +100%, seven days to expiry). The contract is the one the Options tab scores highest for that stock among calls 21 to 55 days from expiry with a strike within 5% of the share price. The block says <strong>untested</strong> every time, because it is: in the 93-trade sample (see the changelog) calls bought on these signals showed no edge. The whole premium is at risk, so the size shown is the number of contracts whose full cost fits inside your risk per trade, and when even one contract is more than that, the ticket says so. If the chain cannot be read, or nothing fits, the ticket carries the shares alone.</li>
+        <li><strong>Options you track:</strong> <em>SELL TO CLOSE 1 contract AAPL $350 call exp 2026-12-18 · limit near $3.40</em>. Option tickets always say limit, never market. There are no stand-alone option buy alerts: a call is only ever mentioned beside a stock buy signal.</li>
         <li>News, earnings, analyst and insider alerts, and "watch" notes, carry no ticket. <strong>Send a test</strong> on the Alerts tab includes an example ticket so you can see the layout.</li>
       </ul>
       <p><strong>How often it checks.</strong> Every five minutes while the US market is open and every thirty minutes otherwise. The rules use daily prices, so a buy signal is a once-a-day event; exits (a stop or target being crossed) are caught at the next five-minute check. For a notification the second a price is crossed, set a price alert at the ticket's stop and target in the broker's own app.</p>
@@ -1553,6 +1554,18 @@
     <section id="changelog" class="changelog">
       <h2><span class="chnum">Chapter 26</span>Changelog</h2>
       <p>Every substantive change to Signal Desk lands here. This section is updated with each shipped feature so the handbook stays a truthful reference. Newest at the top.</p>
+
+      <div class="log-entry">
+        <div class="when">v3.36<br/>2026-12-01</div>
+        <div class="what">
+          <h4>A call beside each buy ticket (Chapter 21)</h4>
+          <ul>
+            <li>Stock buy alerts on Telegram, WhatsApp and ntfy now add a second block to the order ticket: a call that could be bought instead of the shares, with its limit, cost per contract and the option sell rules. It is the Options tab's highest-scoring call for that stock among those 21 to 55 days from expiry and within 5% of the share price.</li>
+            <li>It is labelled untested in every alert. The sample test in v3.35 found no edge in buying calls on these signals, and the whole premium can be lost; the ticket sizes by the full premium and says when one contract is more than your risk per trade.</li>
+            <li>Best effort: no liquid chain or no answer in time means the ticket carries the shares only. <strong>Send a test</strong> shows an example of both blocks.</li>
+          </ul>
+        </div>
+      </div>
 
       <div class="log-entry">
         <div class="when">v3.35<br/>2026-12-01</div>

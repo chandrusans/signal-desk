@@ -37,7 +37,7 @@ import { cleanSubscription, addDevice, removeDevice, vapidKeys, pushAll } from '
 import { runBroker, brokerStatus, keyProblem } from './_alpaca.js';
 import { evaluate, evaluatePositions, fetchAlertData, fetchPositionContext, useStore, memoryStore, TYPES, DEFAULT_SETTINGS } from '../alerts.js';
 
-import { orderTicket, cleanAccount, DEFAULT_ACCOUNT } from '../ticket.js';
+import { orderTicket, cleanAccount, pickCall, DEFAULT_ACCOUNT } from '../ticket.js';
 import { gated, authOp, ownFetch } from './_gate.js';
 const BLOB_PATH = 'signal-desk/alerts-state.json';
 const MAX_PER_RUN = 6;                 // per channel per run; the rest are summarised
@@ -128,6 +128,25 @@ async function deliver(state, alerts, dead = null) {
     report[ch.name] = { sent, failed, ...(lastDetail ? { lastDetail } : {}) };
   }
   return report;
+}
+
+/**
+ * Each stock buy alert may mention a call: the one the Options tab ranks highest for that stock
+ * right now among those at least 21 days out and struck near the price (ticket.js). Best effort: if the chain cannot be read in time the alert goes out
+ * with the share ticket alone.
+ */
+export async function attachCalls(fired, { base, fetchFn = fetch, max = 6, timeoutMs = 12000 } = {}) {
+  const entries = (fired || []).filter((a) => a.type === 'entry' && a.plan && a.ticker).slice(0, max);
+  if (!entries.length) return 0;
+  const tickers = [...new Set(entries.map((a) => a.ticker))];
+  let recs = [];
+  try {
+    const r = await fetchFn(`${base}/api/options?tickers=${encodeURIComponent(tickers.join(','))}&directions=${encodeURIComponent(tickers.map((t) => `${t}:CALL`).join(','))}&perTicker=10&limit=${Math.min(200, tickers.length * 20)}`, { cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) });
+    if (r.ok) recs = (await r.json()).recommendations || [];
+  } catch { return 0; }
+  let n = 0;
+  for (const a of entries) { const c = pickCall(recs, a.ticker); if (c) { a.call = c; n++; } }
+  return n;
 }
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -305,7 +324,7 @@ async function handler(req, res) {
     if (!chans.length) { res.status(200).json({ ok: false, error: 'no channel configured' }); return; }
     const out = {};
     // The test also shows what an order ticket looks like, so its layout and tag can be checked before a real one arrives.
-    const sample = orderTicket({ type: 'entry', ticker: 'XYZ', plan: { entry: 50, stop: 47.5, target: 56.25, sizeMult: 1 } }, state.account);
+    const sample = orderTicket({ type: 'entry', ticker: 'XYZ', plan: { entry: 50, stop: 47.5, target: 56.25, sizeMult: 1 }, call: { strike: 52.5, expiration: '2027-01-15', dte: 30, mid: 1.2, bid: 1.15, ask: 1.25, stopPremium: 0.6, target1: 1.8, target2: 2.4 } }, state.account);
     const testText = `If you can read this on your phone, alerts will arrive here.\n\nBuy and sell alerts end with an order ticket like this one (an example, not a signal):\n\n${sample}\n— Signal Desk`;
     for (const ch of chans) { try { const r = await ch.send('✅ Signal Desk test', ch.name === 'push' ? 'If you can read this on your phone, alerts will arrive here.' : testText, 'high'); out[ch.name] = { ok: !!r.ok, ...(r.ok ? {} : { detail: redact(r.detail) }) }; } catch (e) { out[ch.name] = { ok: false, detail: redact(e.message) }; } }
     res.status(200).json({ ok: Object.values(out).some((r) => r.ok), results: out });
@@ -338,6 +357,7 @@ async function handler(req, res) {
       const ctx = await fetchPositionContext(pf, { base, fetchFn: ownFetch });
       fired.push(...evaluatePositions(pf, ctx, settings));
     }
+    await attachCalls(fired, { base, fetchFn: ownFetch });   // a call beside each stock buy ticket, when the chain answers
     // Paper broker: each buy alert becomes a paper order; positions it opened follow the exit rules.
     let brokerRun = null;
     if (state.broker?.enabled) {
