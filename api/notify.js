@@ -214,6 +214,7 @@ export async function eveningFacts(state, clock, { base = APP_URL, fetchFn = own
     facts.indexBuys = rows.filter((r) => signalFor(r, ctx).action === 'BUY').map((r) => r.t);
   }
   const pf = state.portfolio || [];
+  facts.held = pf.length;
   if (!pf.length) facts.positions = [];
   else try {
     const pc = await fetchPositionContext(pf, { base, fetchFn });

@@ -84,7 +84,8 @@ test('gathering the summary: a source that fails leaves a gap the message admits
   const { eveningFacts } = await import('../api/notify.js');
   const clock = { date: '2026-12-02', hm: 1615, dow: 3 };
   const down = await eveningFacts({ portfolio: [{ id: 'p1', ticker: 'KMI', qty: 1, buyPrice: 10 }], dayBuys: { date: '2026-12-02', list: [{ t: 'KMI', strategy: 'breakout' }] }, calls: [] }, clock, { base: 'https://app.example', fetchFn: async () => { throw new Error('down'); } });
-  assert.deepEqual(summaryLines(down), ['Market gate: could not be read tonight.', 'Buy alerts today: KMI (breakout).', 'Closest to a buy: could not be scanned tonight.']);
+  assert.deepEqual(summaryLines(down), ['Market gate: could not be read tonight.', 'Buy alerts today: KMI (breakout).', 'Closest to a buy: could not be scanned tonight.', 'Your positions: 1 tracked, but they could not be priced tonight.'], 'a held position is never reported as "none tracked"');
+  assert.match(summaryLines({ positions: [{ name: 'KMI', action: 'HOLD', gainPct: 1 }], held: 3 }).at(-1), /Your positions \(1\): KMI hold \+1\.0%\. 2 more could not be priced tonight\./);
   const stale = await eveningFacts({ dayBuys: { date: '2026-12-01', list: [{ t: 'OLD' }] } }, clock, { base: 'x', fetchFn: async () => { throw new Error('down'); } });
   assert.deepEqual(stale.buys, [], "yesterday's buys are not today's");
 

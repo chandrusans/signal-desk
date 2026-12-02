@@ -92,10 +92,10 @@ export function gateLine(rg) {
  *   buys       [{ t, strategy }] buy alerts sent today for the watchlist
  *   indexBuys  tickers in the whole index that meet a buy rule tonight (earnings not checked) or null
  *   near       { items: [{ t }], counts: { held } } from nearBuys(), or null
- *   positions  [{ name, action, gainPct }] or null
+ *   positions  [{ name, action, gainPct }] for those that could be priced, or null · held  how many are tracked
  *   score      one sentence from scoreLine(), or null
  */
-export function summaryLines({ rg, spy, vix, buys = [], indexBuys = null, near = null, positions = null, score = null } = {}) {
+export function summaryLines({ rg, spy, vix, buys = [], indexBuys = null, near = null, positions = null, held = 0, score = null } = {}) {
   const lines = [];
   const tape = [spy?.p > 0 ? `SPY ${money(spy.p)}${spy.c != null ? ` (${pct(spy.c)})` : ''}` : null, vix > 0 ? `VIX ${vix.toFixed(1)}` : null].filter(Boolean).join(', ');
   lines.push(`${gateLine(rg)}${tape ? ` ${tape}.` : ''}`);
@@ -104,7 +104,10 @@ export function summaryLines({ rg, spy, vix, buys = [], indexBuys = null, near =
   if (!near) lines.push('Closest to a buy: could not be scanned tonight.');
   else if (!near.items.length) lines.push('Closest to a buy: nothing is near.');
   else { const held = near.counts?.held || 0; lines.push(`Closest to a buy${held ? ` (${held} held back only by the market)` : ''}: ${near.items.map((i) => i.t).join(', ')}.`); }
-  if (positions) lines.push(positions.length ? `Your positions (${positions.length}): ${positions.map((p) => `${p.name} ${p.action === 'SELL' ? 'SELL' : p.action === 'TRIM' ? 'take profit' : p.action === 'WATCH' ? 'watch' : 'hold'} ${pct(p.gainPct)}`).join(' · ')}.` : 'Your positions: none tracked.');
+  const unpriced = Math.max(0, held - (positions ? positions.length : 0));
+  if (positions && positions.length) lines.push(`Your positions (${positions.length}): ${positions.map((p) => `${p.name} ${p.action === 'SELL' ? 'SELL' : p.action === 'TRIM' ? 'take profit' : p.action === 'WATCH' ? 'watch' : 'hold'} ${pct(p.gainPct)}`).join(' · ')}.${unpriced ? ` ${unpriced} more could not be priced tonight.` : ''}`);
+  else if (unpriced) lines.push(`Your positions: ${unpriced} tracked, but they could not be priced tonight.`);
+  else if (positions) lines.push('Your positions: none tracked.');
   if (score) lines.push(score);
   return lines;
 }
