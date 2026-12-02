@@ -38,9 +38,12 @@ import { runBroker, brokerStatus, keyProblem } from './_alpaca.js';
 import { evaluate, evaluatePositions, fetchAlertData, fetchPositionContext, useStore, memoryStore, TYPES, DEFAULT_SETTINGS } from '../alerts.js';
 
 import { orderTicket, cleanAccount, pickCall, DEFAULT_ACCOUNT } from '../ticket.js';
-import { eveningDue, nyClock, splitInstant, queueDigest, digestLines } from '../daily.js';
+import { eveningDue, nyClock, splitInstant, queueDigest, digestLines, summaryLines } from '../daily.js';
 import { addCalls, markCall, callReturn, scoreSummary, scoreLine } from '../scorecard.js';
 import { occSymbol } from '../record.js';
+import { regime } from '../analyze.js';
+import { signalFor, applySpyTrend, nearBuys } from '../strategies.js';
+import { positionVerdict } from '../exits.js';
 import { gated, authOp, ownFetch } from './_gate.js';
 const BLOB_PATH = 'signal-desk/alerts-state.json';
 const MAX_PER_RUN = 6;                 // per channel per run; the rest are summarised
@@ -181,6 +184,43 @@ export async function markCalls(records, date, { base, fetchFn = fetch } = {}) {
   }
   if (!answered) return records;
   return records.map((r) => (r.open ? markCall(r, quotes[occ(r)] || null, date) : r));
+}
+
+/**
+ * What the evening summary reports, gathered from the app's own endpoints. Each part is fetched on
+ * its own: one that fails leaves its field null and the summary says so, the rest still goes out.
+ */
+export async function eveningFacts(state, clock, { base = APP_URL, fetchFn = ownFetch } = {}) {
+  const facts = { buys: state.dayBuys?.date === clock.date ? state.dayBuys.list || [] : [], rg: null, spy: null, vix: null, near: null, indexBuys: null, positions: null, score: scoreLine(state.calls) };
+  const jf = async (path, ms = 25000) => { const r = await fetchFn(`${base}${path}`, { cache: 'no-store', signal: AbortSignal.timeout(ms) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
+  let spyAbove50 = null, rows = null;
+  try {
+    const idx = (await jf('/api/scan?tickers=SPY,%5EVIX')).rows || [];
+    const spy = idx.find((r) => r.t === 'SPY'), vix = idx.find((r) => r.t === '^VIX');
+    if (spy) { facts.spy = { p: spy.p, c: spy.c }; spyAbove50 = spy.a50; }
+    if (vix?.p > 0) facts.vix = vix.p;
+  } catch { /* the gate line will say it could not be read */ }
+  try {
+    const uni = (await jf('/api/universe')).constituents || [];
+    const batches = []; for (let i = 0; i < uni.length; i += 50) batches.push(uni.slice(i, i + 50));
+    const got = await Promise.all(batches.map((b) => jf(`/api/scan?tickers=${encodeURIComponent(b.map((c) => c.symbol).join(','))}&sectors=${encodeURIComponent(b.filter((c) => c.sectorEtf).map((c) => `${c.symbol}:${c.sectorEtf}`).join(','))}`).then((x) => x.rows || []).catch(() => [])));
+    const all = got.flat().filter((r) => r.cls !== 'crypto');
+    if (all.length >= uni.length * 0.8 && all.length > 100) rows = all;              // a partial scan would understate what is near
+  } catch { /* "could not be scanned tonight" */ }
+  if (facts.vix != null) facts.rg = applySpyTrend(regime(facts.vix, rows ? { pctAbove50: (rows.filter((r) => r.a50).length / rows.length) * 100 } : null), spyAbove50);
+  if (rows && facts.rg) {
+    const ctx = { regime: facts.rg, macroLevel: state.slow?.gate?.macroLevel || null };
+    facts.near = nearBuys(rows, () => ctx, { strategies: ['breakout', 'pullback'], limit: 10 });
+    facts.indexBuys = rows.filter((r) => signalFor(r, ctx).action === 'BUY').map((r) => r.t);
+  }
+  const pf = state.portfolio || [];
+  if (!pf.length) facts.positions = [];
+  else try {
+    const pc = await fetchPositionContext(pf, { base, fetchFn });
+    facts.positions = pf.map((pos) => { const c = pc[pos.id]; if (!c || c.price == null) return null; const v = positionVerdict(pos, c);
+      return { name: pos.label || (pos.isOption ? `${pos.underlying} $${pos.strike} ${pos.optionType || ''}`.trim() : pos.ticker), action: v.action, gainPct: v.gainPct }; }).filter(Boolean);
+  } catch { /* the positions line is left out */ }
+  return facts;
 }
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -419,6 +459,8 @@ async function handler(req, res) {
     const fresh = await loadState();
     fresh.engine = mem.data;
     if (later.length) fresh.digest = queueDigest(fresh.digest, later);
+    const boughtNow = fired.filter((a) => a.type === 'entry' && a.ticker).map((a) => ({ t: a.ticker, strategy: a.strategy || null }));
+    if (boughtNow.length) { const today = nyClock().date, prev = fresh.dayBuys?.date === today ? fresh.dayBuys.list || [] : []; fresh.dayBuys = { date: today, list: [...prev, ...boughtNow.filter((b) => !prev.some((p) => p.t === b.t && p.strategy === b.strategy))].slice(0, 40) }; }
     if (fired.some((a) => a.type === 'entry' && a.call)) fresh.calls = addCalls(fresh.calls, fired, nyClock().date);   // the forward test of the suggested calls
     if (brokerRun) fresh.broker = { ...brokerRun.broker, enabled: fresh.broker?.enabled ?? true };     // keep a switch flipped mid-run
     if (dead.size) fresh.push = (fresh.push || []).filter((d) => !dead.has(d.endpoint));       // devices the push service says are gone
@@ -430,28 +472,36 @@ async function handler(req, res) {
     return;
   }
 
-  // The evening message: everything that waited, in one. Called on every tick by the same timer as
-  // `run`; it does nothing until ten past four New York time, and then once.
+  // The evening message. Called on every tick by the same timer as `run`; it does nothing until ten
+  // past four New York time, and then once: on a weekday the day's summary (gate, buys, next in line,
+  // positions, the call record) followed by everything that waited; at a weekend only what waited.
   if (op === 'daily') {
     if (!process.env.RUN_KEY || !(await same(bearer(req), process.env.RUN_KEY))) { res.status(403).json({ ok: false, error: 'bad key' }); return; }
     const state = await loadState();
     if (!state.syncKey) { res.status(200).json({ ok: false, error: 'nothing synced yet' }); return; }
     if (!eveningDue(state)) { res.status(200).json({ ok: true, sent: false }); return; }
+    const clock = nyClock(), weekday = clock.dow <= 5;
     const taken = (state.digest || []).length;
     const d = digestLines(state.digest, Object.fromEntries(Object.entries(TYPES).map(([k, v]) => [k, v.icon])));
+    const marked = weekday ? await markCalls(state.calls, clock.date, { base: APP_URL, fetchFn: ownFetch }) : state.calls;
     const dead = new Set();
-    let report = {};
-    if (d.count) report = await broadcast(state, `🗞 Today's other alerts: ${d.count}`, `${d.lines.join('\n')}\n${APP_URL}/alerts\n— Signal Desk`, `${d.count} news, rating and other items today. Open Alerts to read them.`, '/alerts', dead);
-    const clock = nyClock();
-    const marked = clock.dow <= 5 ? await markCalls(state.calls, clock.date, { base: APP_URL, fetchFn: ownFetch }) : state.calls;
+    let report = {}, sent = false;
+    if (weekday) {
+      const facts = await eveningFacts({ ...state, calls: marked }, clock);
+      const lines = summaryLines(facts);
+      const text = `${lines.join('\n')}${d.count ? `\n\nOther alerts today (${d.count}):\n${d.lines.join('\n')}` : ''}\n${APP_URL}/today\n— Signal Desk`;
+      report = await broadcast(state, `📋 Signal Desk, after the close · ${clock.date}`, text, lines[0], '/today', dead); sent = true;
+    } else if (d.count) {
+      report = await broadcast(state, `🗞 Other alerts: ${d.count}`, `${d.lines.join('\n')}\n${APP_URL}/alerts\n— Signal Desk`, `${d.count} news, rating and other items. Open Alerts to read them.`, '/alerts', dead); sent = true;
+    }
     const fresh = await loadState();                         // a run may have landed meanwhile: touch only our own fields
     if (marked && marked.length) { const byId = new Map(marked.map((r) => [r.id, r])); fresh.calls = (fresh.calls || []).map((r) => byId.get(r.id) || r); }
     fresh.digest = (fresh.digest || []).slice(taken);
     fresh.eveningSentFor = clock.date;
     if (dead.size) fresh.push = (fresh.push || []).filter((x) => !dead.has(x.endpoint));
-    fresh.lastEvening = { at: Date.now(), items: d.count, delivered: report };
+    fresh.lastEvening = { at: Date.now(), items: d.count, summary: weekday, delivered: report };
     await saveState(fresh);
-    res.status(200).json({ ok: true, sent: d.count > 0, items: d.count, delivered: report });
+    res.status(200).json({ ok: true, sent, items: d.count, delivered: report });
     return;
   }
 

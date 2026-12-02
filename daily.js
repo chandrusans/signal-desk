@@ -62,3 +62,49 @@ export function digestLines(queue, icons = {}, { maxLines = 28, perTicker = 4 } 
   if (shown < items.length) lines.push(`+${items.length - shown} more on the Alerts tab`);
   return { count: items.length, lines };
 }
+
+// ── The evening summary ──────────────────────────────────────────────────────
+// What a person would otherwise have to open the app to learn: is the market gate open, did
+// anything become a buy, what is next in line, and where each position stands.
+
+const pct = (x, d = 1) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(d)}%`;
+const money = (x) => '$' + (x >= 1000 ? Math.round(x).toLocaleString('en-US') : Number(x).toFixed(2));
+
+/** One sentence on the market gate, from the regime object the pages use (analyze.js + applySpyTrend). */
+export function gateLine(rg) {
+  if (!rg) return 'Market gate: could not be read tonight.';
+  const allow = rg.allow || [], b = rg.breadth && typeof rg.breadth === 'object' ? rg.breadth.pctAbove50 : rg.breadth;
+  if (!allow.length) {
+    const why = [];
+    if (rg.indexDown) why.push('the S&P 500 is under its 50-day average');
+    if (rg.level === 'stress' || rg.level === 'crisis') why.push('the VIX is above 25');
+    if (b != null && b < 30) why.push('fewer than 30% of stocks are above their own 50-day average');
+    return `Market gate: closed${why.length ? `, because ${why.join(' and ')}` : ''}. No new buys.`;
+  }
+  if (allow.includes('BREAKOUT')) return `Market gate: open${(rg.sizeMult ?? 1) < 1 ? `, at ${Math.round(rg.sizeMult * 100)}% size` : ', full size'}.`;
+  return `Market gate: open for pullbacks only${(rg.sizeMult ?? 1) < 1 ? `, at ${Math.round(rg.sizeMult * 100)}% size` : ''}.`;
+}
+
+/**
+ * The summary, as lines of text. Any part may be missing (null): its line then says so rather than
+ * being silently left out, except the optional ones (call record, digest).
+ *   rg         regime object · spy { p, c } · vix number
+ *   buys       [{ t, strategy }] buy alerts sent today for the watchlist
+ *   indexBuys  tickers in the whole index that meet a buy rule tonight (earnings not checked) or null
+ *   near       { items: [{ t }], counts: { held } } from nearBuys(), or null
+ *   positions  [{ name, action, gainPct }] or null
+ *   score      one sentence from scoreLine(), or null
+ */
+export function summaryLines({ rg, spy, vix, buys = [], indexBuys = null, near = null, positions = null, score = null } = {}) {
+  const lines = [];
+  const tape = [spy?.p > 0 ? `SPY ${money(spy.p)}${spy.c != null ? ` (${pct(spy.c)})` : ''}` : null, vix > 0 ? `VIX ${vix.toFixed(1)}` : null].filter(Boolean).join(', ');
+  lines.push(`${gateLine(rg)}${tape ? ` ${tape}.` : ''}`);
+  lines.push(buys.length ? `Buy alerts today: ${buys.map((b) => `${b.t}${b.strategy ? ` (${b.strategy})` : ''}`).join(', ')}.` : 'Buy alerts today: none.');
+  if (indexBuys && indexBuys.length) { const extra = indexBuys.filter((t) => !buys.some((b) => b.t === t)); if (extra.length) lines.push(`Also meeting a buy rule in the index, not on your watchlist (earnings dates not checked): ${extra.slice(0, 12).join(', ')}${extra.length > 12 ? ` and ${extra.length - 12} more` : ''}.`); }
+  if (!near) lines.push('Closest to a buy: could not be scanned tonight.');
+  else if (!near.items.length) lines.push('Closest to a buy: nothing is near.');
+  else { const held = near.counts?.held || 0; lines.push(`Closest to a buy${held ? ` (${held} held back only by the market)` : ''}: ${near.items.map((i) => i.t).join(', ')}.`); }
+  if (positions) lines.push(positions.length ? `Your positions (${positions.length}): ${positions.map((p) => `${p.name} ${p.action === 'SELL' ? 'SELL' : p.action === 'TRIM' ? 'take profit' : p.action === 'WATCH' ? 'watch' : 'hold'} ${pct(p.gainPct)}`).join(' · ')}.` : 'Your positions: none tracked.');
+  if (score) lines.push(score);
+  return lines;
+}

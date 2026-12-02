@@ -45,3 +45,51 @@ test('the digest groups by stock, busiest first, and says how many it left out',
   assert.equal(many.lines.length, 11); assert.equal(many.lines.at(-1), '+35 more on the Alerts tab');
   assert.deepEqual(digestLines([]), { count: 0, lines: [] });
 });
+
+import { gateLine, summaryLines } from '../daily.js';
+import { regime } from '../analyze.js';
+import { applySpyTrend } from '../strategies.js';
+
+test('the gate, in one sentence', () => {
+  assert.equal(gateLine(applySpyTrend(regime(18.5), false)), 'Market gate: closed, because the S&P 500 is under its 50-day average. No new buys.');
+  assert.equal(gateLine(applySpyTrend(regime(28), false)), 'Market gate: closed, because the S&P 500 is under its 50-day average and the VIX is above 25. No new buys.');
+  assert.equal(gateLine(regime(17)), 'Market gate: open, full size.');
+  assert.equal(gateLine(regime(22)), 'Market gate: open for pullbacks only, at 50% size.');
+  assert.equal(gateLine(null), 'Market gate: could not be read tonight.');
+});
+
+test('the evening summary: gate, buys, next in line, positions, the call record', () => {
+  const quiet = summaryLines({ rg: applySpyTrend(regime(18.5), false), spy: { p: 740.04, c: 0.13 }, vix: 18.48, buys: [], indexBuys: [],
+    near: { items: [{ t: 'GEN' }, { t: 'WAT' }, { t: 'AAPL' }], counts: { held: 19 } }, positions: [], score: null });
+  assert.deepEqual(quiet, [
+    'Market gate: closed, because the S&P 500 is under its 50-day average. No new buys. SPY $740.04 (+0.1%), VIX 18.5.',
+    'Buy alerts today: none.',
+    'Closest to a buy (19 held back only by the market): GEN, WAT, AAPL.',
+    'Your positions: none tracked.',
+  ]);
+  const busy = summaryLines({ rg: regime(17), spy: { p: 760, c: -0.4 }, vix: 17, buys: [{ t: 'KMI', strategy: 'breakout' }], indexBuys: ['KMI', 'DIS', 'JNJ'], near: null,
+    positions: [{ name: 'KMI', action: 'HOLD', gainPct: 2.14 }, { name: 'JNJ', action: 'SELL', gainPct: -5.2 }, { name: 'AAPL $355 CALL', action: 'TRIM', gainPct: 52 }], score: 'Suggested calls since 2026-12-03: none closed yet; 1 open at +3.8%.' });
+  assert.deepEqual(busy, [
+    'Market gate: open, full size. SPY $760.00 (−0.4%), VIX 17.0.',
+    'Buy alerts today: KMI (breakout).',
+    'Also meeting a buy rule in the index, not on your watchlist (earnings dates not checked): DIS, JNJ.',
+    'Closest to a buy: could not be scanned tonight.',
+    'Your positions (3): KMI hold +2.1% · JNJ SELL −5.2% · AAPL $355 CALL take profit +52.0%.',
+    'Suggested calls since 2026-12-03: none closed yet; 1 open at +3.8%.',
+  ]);
+  assert.equal(summaryLines({ rg: regime(17), near: { items: [], counts: {} } })[2], 'Closest to a buy: nothing is near.');
+});
+
+test('gathering the summary: a source that fails leaves a gap the message admits, not a crash', async () => {
+  const { eveningFacts } = await import('../api/notify.js');
+  const clock = { date: '2026-12-02', hm: 1615, dow: 3 };
+  const down = await eveningFacts({ portfolio: [{ id: 'p1', ticker: 'KMI', qty: 1, buyPrice: 10 }], dayBuys: { date: '2026-12-02', list: [{ t: 'KMI', strategy: 'breakout' }] }, calls: [] }, clock, { base: 'https://app.example', fetchFn: async () => { throw new Error('down'); } });
+  assert.deepEqual(summaryLines(down), ['Market gate: could not be read tonight.', 'Buy alerts today: KMI (breakout).', 'Closest to a buy: could not be scanned tonight.']);
+  const stale = await eveningFacts({ dayBuys: { date: '2026-12-01', list: [{ t: 'OLD' }] } }, clock, { base: 'x', fetchFn: async () => { throw new Error('down'); } });
+  assert.deepEqual(stale.buys, [], "yesterday's buys are not today's");
+
+  // the index scan answers; the universe scan is too thin to trust
+  const fetchFn = async (u) => ({ ok: true, json: async () => (u.includes('SPY') ? { rows: [{ t: 'SPY', p: 760, c: 0.5, a50: true }, { t: '^VIX', p: 17 }] } : u.includes('/api/universe') ? { constituents: Array.from({ length: 500 }, (_, i) => ({ symbol: `T${i}` })) } : { rows: [] }) });
+  const thin = await eveningFacts({ portfolio: [] }, clock, { base: 'https://app.example', fetchFn });
+  assert.deepEqual(summaryLines(thin), ['Market gate: open, full size. SPY $760.00 (+0.5%), VIX 17.0.', 'Buy alerts today: none.', 'Closest to a buy: could not be scanned tonight.', 'Your positions: none tracked.']);
+});
