@@ -1,0 +1,27 @@
+name: Alert runner watchdog
+
+# The alert runner (alerts.yml) is one long job that restarts itself. This starts it when it is
+# not running: the first time, or if a run was cancelled or GitHub lost the hand-over.
+# GitHub fires cron irregularly; that is fine here, since this only has to notice a gap eventually.
+
+on:
+  schedule:
+    - cron: '13,43 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Start the alert runner if it is not running
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          active=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow alerts.yml --limit 10 --json status -q '[.[] | select(.status != "completed")] | length')
+          echo "alert runner runs in progress or waiting: $active"
+          if [ "$active" = "0" ]; then gh workflow run alerts.yml --repo "$GITHUB_REPOSITORY" --ref main; echo "started"; fi

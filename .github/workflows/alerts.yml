@@ -1,8 +1,19 @@
 name: Signal Desk alert runner
 
-# Vercel's free plan allows cron only once a day, so the schedule lives here.
-# Each tick asks the deployed app to run the alert engine once; the app holds
-# all state and dedup, so a missed or duplicated tick is harmless.
+# Asks the deployed app to run the alert engine: every 5 minutes while the US market is open,
+# every 30 minutes otherwise. The app holds all state and dedup, so a missed or duplicated
+# tick is harmless.
+#
+# WHY A LOOP. This used to be a cron line ('*/5 …'). GitHub treats cron as best effort and, for
+# this repository, fired it only 2 to 5 times a day, so a stop or target could go unnoticed for
+# hours. Now one job stays up for five hours, sleeping between checks, and starts its own
+# successor before it ends. alerts-watchdog.yml starts a loop if none is running (first start,
+# or after a break). The concurrency group guarantees one loop at a time.
+#
+# TO STOP IT: disable both workflows in the Actions tab (cancelling a run is not enough; the
+# watchdog starts another).
+#
+# Vercel's free plan allows cron only once a day, which is why the timer lives here at all.
 #
 # Secret on the repo:
 #   RUN_KEY   must equal the RUN_KEY env var on Vercel (sent as a bearer header,
@@ -11,35 +22,56 @@ name: Signal Desk alert runner
 # This log is PUBLIC (public repo): only counts are printed, never alert text.
 
 on:
-  schedule:
-    # US cash session, every 5 min, Mon–Fri (13:30–20:00 UTC = 09:30–16:00 ET during DST; shift by an hour in winter)
-    - cron: '*/5 13-21 * * 1-5'
-    # Around the clock every 30 min: crypto, positions, overnight filings
-    - cron: '0,30 * * * *'
   workflow_dispatch:
 
 concurrency:
   group: alert-runner
   cancel-in-progress: false
 
-# Least privilege: these jobs only read the repository.
+# Least privilege: read the repository, and start the next run of this workflow.
 permissions:
   contents: read
+  actions: write
 
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 330
     steps:
-      - name: Ask the app to run the alert engine
+      - name: Check on a timer for five hours
+        id: loop
         env:
           APP_URL: https://signal-desk-virid.vercel.app
           RUN_KEY: ${{ secrets.RUN_KEY }}
         run: |
-          set -e
           if [ -z "$RUN_KEY" ]; then echo "RUN_KEY secret missing"; exit 1; fi
-          out=$(curl -sS --max-time 90 -H "Authorization: Bearer $RUN_KEY" "$APP_URL/api/notify?op=run")
-          # Print counts only — this log is world-readable.
-          echo "$out" | jq -c '{ok, fired, delivered, sourcesDown, broker, error}' 2>/dev/null || echo "runner returned non-JSON"
-          # "nothing synced yet" is a valid state before the user's first sync, not a failure
-          echo "$out" | grep -Eq '"ok":true|nothing synced yet' || { echo "runner did not report ok"; exit 1; }
+          end=$(( $(date +%s) + 5 * 3600 ))
+          ok=0; bad=0
+          while [ "$(date +%s)" -lt "$end" ]; do
+            out=$(curl -sS --max-time 90 -H "Authorization: Bearer $RUN_KEY" "$APP_URL/api/notify?op=run" 2>/dev/null || true)
+            # Print counts only — this log is world-readable.
+            line=$(echo "$out" | jq -c '{ok, fired, delivered, sourcesDown, broker, error}' 2>/dev/null || echo '"no JSON answer"')
+            # "nothing synced yet" is a valid state before the user's first sync, not a failure
+            if echo "$out" | grep -Eq '"ok":true|nothing synced yet'; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
+            echo "$(date -u +%H:%M:%S)Z $line"
+            # New York clock decides the pace, so summer and winter time need no edit here.
+            now=$(TZ=America/New_York date +%u%H%M); dow=${now:0:1}; hm=$((10#${now:1}))
+            if [ "$dow" -le 5 ] && [ "$hm" -ge 925 ] && [ "$hm" -le 1605 ]; then pause=300; else pause=1800; fi
+            left=$(( end - $(date +%s) )); if [ "$left" -le 0 ]; then break; fi
+            if [ "$pause" -gt "$left" ]; then pause=$left; fi
+            sleep "$pause"
+          done
+          echo "checks ok: $ok, failed: $bad"
+          echo "ok=$ok" >> "$GITHUB_OUTPUT"; echo "bad=$bad" >> "$GITHUB_OUTPUT"
+
+      - name: Start the next five hours
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run alerts.yml --repo "$GITHUB_REPOSITORY" --ref main
+
+      - name: Show red when most checks failed
+        env:
+          OK: ${{ steps.loop.outputs.ok }}
+          BAD: ${{ steps.loop.outputs.bad }}
+        run: |
+          if [ "${BAD:-0}" -gt "${OK:-0}" ]; then echo "More checks failed than succeeded in this window."; exit 1; fi
