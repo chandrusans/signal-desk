@@ -10,6 +10,7 @@
 // Pure functions, shared by the server runner (api/notify.js) and the pages.
 
 import { sizePosition } from './strategies.js';
+import { recordShareUrl, recordCallUrl } from './record.js';
 
 export const TICKET_TAG = '#RobinhoodAlert';
 /** What the Swing tab starts with; used until a device has synced its own numbers. */
@@ -47,7 +48,7 @@ export function pickCall(recommendations, ticker) {
 }
 
 /** The call a buy alert mentions beside the shares. Says plainly that it is untested and that the whole premium is at risk. */
-function callBlock(ticker, c, acct, sizeMult = 1) {
+function callBlock(ticker, c, acct, sizeMult = 1, base = null) {
   if (!c || !(c.mid > 0)) return null;
   const perContract = c.mid * 100, budget = acct.capital * (acct.riskPct / 100) * sizeMult;
   const n = Math.floor(budget / perContract + 1e-9);
@@ -60,11 +61,12 @@ function callBlock(ticker, c, acct, sizeMult = 1) {
     `BUY TO OPEN ${n >= 1 ? contracts(n) : '1 contract'} ${optionName({ underlying: ticker, strike: c.strike, type: 'call', expiration: c.expiration })}${c.dte != null ? ` (${c.dte} days)` : ''} · limit near ${px(c.mid)} a share${quote}`,
     `${size} All of it can be lost.`,
     `Sell if the premium closes at or under ${px(c.stopPremium)}; sell half at ${px(c.target1)}, the rest at ${px(c.target2)}; never hold inside 7 days of expiry.`,
+    ...(base ? [`Bought the call? Record it: ${recordCallUrl(base, { ticker, qty: Math.max(1, n), strike: c.strike, expiration: c.expiration, price: c.mid, stop: c.stopPremium, target: c.target1 })}`] : []),
   ].join('\n');
 }
 
 /** A buy alert → the buy ticket, sized for the account. */
-function buyTicket(a, account) {
+function buyTicket(a, account, base = null) {
   const p = a.plan;
   if (!p || !(p.entry > 0) || !(p.stop > 0) || !(p.entry > p.stop)) return null;
   const acct = cleanAccount(account) || DEFAULT_ACCOUNT;
@@ -72,7 +74,7 @@ function buyTicket(a, account) {
   const stopPct = ((p.entry - p.stop) / p.entry) * 100;
   const exits = `Stop-loss ${px(p.stop)} (−${stopPct.toFixed(1)}%) · ${p.target > 0 ? `target ${px(p.target)}` : 'no target: sell on the first close above the 5-day average'}`;
   const sizedFor = `Sized for a ${usd(acct.capital)} account risking ${acct.riskPct}% a trade (set on the Swing tab).`;
-  const call = callBlock(a.ticker, a.call, acct, p.sizeMult ?? 1);
+  const call = callBlock(a.ticker, a.call, acct, p.sizeMult ?? 1, base);
   const callPart = call ? `\n\n${call}` : '';
   if (!s || !s.feasible) {
     const perShare = p.entry - p.stop;
@@ -83,7 +85,8 @@ function buyTicket(a, account) {
     `BUY ${shares(s.qty)} ${a.ticker} · limit ${px(p.entry)}`,
     exits,
     `About ${usd(s.notional)} of stock, about ${usd(s.risk)} lost if stopped.${capped}`,
-    sizedFor].join('\n') + callPart;
+    sizedFor,
+    ...(base ? [`Placed it? Record it in one tap: ${recordShareUrl(base, { ticker: a.ticker, qty: s.qty, price: p.entry, stop: p.stop, target: p.target, strategy: a.strategy, timeStopDays: p.timeStopDays })}`] : [])].join('\n') + callPart;
 }
 
 /** A position alert → sell all, sell half, or move the stop. Watch-only alerts carry no ticket. */
@@ -115,10 +118,11 @@ function positionTicket(a) {
  * The ticket for an alert, or null when the alert is not an order (news, earnings, a "watch").
  * @param alert   from alerts.js: a buy alert carries `plan`, a position alert carries `order`
  * @param account { capital, riskPct, fractional } — the Swing tab's numbers
+ * @param base    the app's address; when given, a buy ticket ends with a link that records the order (record.js)
  */
-export function orderTicket(alert, account = DEFAULT_ACCOUNT) {
+export function orderTicket(alert, account = DEFAULT_ACCOUNT, { base = null } = {}) {
   if (!alert) return null;
-  if (alert.type === 'entry') return buyTicket(alert, account);
+  if (alert.type === 'entry') return buyTicket(alert, account, base);
   if (alert.type === 'position') return positionTicket(alert);
   return null;
 }

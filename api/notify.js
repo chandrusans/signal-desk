@@ -103,7 +103,7 @@ function channelsOf(state, dead = null) {
 }
 // A buy or exit alert also carries its order ticket (ticket.js): what to type into the broker,
 // tagged so the tickets can be found in the chat. Web Push shows the short body only.
-export const fmtAlert = (a, account = DEFAULT_ACCOUNT, ticket = orderTicket(a, account)) => ({
+export const fmtAlert = (a, account = DEFAULT_ACCOUNT, ticket = orderTicket(a, account, { base: 'https://signal-desk-virid.vercel.app' })) => ({
   title: `${TYPES[a.type]?.icon || '•'} ${a.title}`,
   text: `${a.body}${ticket ? `\n\n${ticket}` : ''}${a.link ? `\n${a.link.startsWith('/') ? 'https://signal-desk-virid.vercel.app' + a.link : a.link}` : ''}\n— Signal Desk`,
   prio: a.severity === 'high' ? 'high' : 'default',
@@ -335,7 +335,7 @@ async function handler(req, res) {
     if (!chans.length) { res.status(200).json({ ok: false, error: 'no channel configured' }); return; }
     const out = {};
     // The test also shows what an order ticket looks like, so its layout and tag can be checked before a real one arrives.
-    const sample = orderTicket({ type: 'entry', ticker: 'XYZ', plan: { entry: 50, stop: 47.5, target: 56.25, sizeMult: 1 }, call: { strike: 52.5, expiration: '2027-01-15', dte: 30, mid: 1.2, bid: 1.15, ask: 1.25, stopPremium: 0.6, target1: 1.8, target2: 2.4 } }, state.account);
+    const sample = orderTicket({ type: 'entry', ticker: 'XYZ', plan: { entry: 50, stop: 47.5, target: 56.25, sizeMult: 1 }, call: { strike: 52.5, expiration: '2027-01-15', dte: 30, mid: 1.2, bid: 1.15, ask: 1.25, stopPremium: 0.6, target1: 1.8, target2: 2.4 } }, state.account);   // no record links in the example: XYZ is not a stock
     const testText = `If you can read this on your phone, alerts will arrive here.\n\nBuy and sell alerts end with an order ticket like this one (an example, not a signal):\n\n${sample}\n— Signal Desk`;
     for (const ch of chans) { try { const r = await ch.send('✅ Signal Desk test', ch.name === 'push' ? 'If you can read this on your phone, alerts will arrive here.' : testText, 'high'); out[ch.name] = { ok: !!r.ok, ...(r.ok ? {} : { detail: redact(r.detail) }) }; } catch (e) { out[ch.name] = { ok: false, detail: redact(e.message) }; } }
     res.status(200).json({ ok: Object.values(out).some((r) => r.ok), results: out });

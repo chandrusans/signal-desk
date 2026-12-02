@@ -495,7 +495,7 @@
 <div class="shell">
   <header class="masthead">
     <div>
-      <div class="kicker">Signal Desk · Handbook · v3.39</div>
+      <div class="kicker">Signal Desk · Handbook · v3.40</div>
       <h1 class="brand">A beginner's field guide to <em>the desk.</em></h1>
     </div>
     <div class="meta">
@@ -1363,6 +1363,7 @@
         <li><strong>Buy:</strong> <em>BUY 58 shares KMI · limit $34.43</em>, then the stop-loss and target, the cost of the shares and the amount lost if the stop is hit. The size comes from the <em>Paper capital</em>, <em>Risk per trade</em> and <em>Fractional shares</em> settings on the Swing tab, so set those to the account you actually trade. It does not know what else you hold: check free cash and open risk before placing it.</li>
         <li><strong>Sell:</strong> <em>SELL all 10 shares KMI · market order</em>, or half when the rule is a first target, or <em>MOVE THE STOP up to $36.15</em> when a winner earns a higher stop.</li>
         <li><strong>A call beside the buy.</strong> When the stock has a liquid option chain, the buy ticket adds a second block: <em>Or a call instead of the shares</em>, with the contract, a limit near the mid price, the bid and ask, what one contract costs against your risk per trade, and the option sell rules (premium halves, +50%, +100%, seven days to expiry). The contract is the one the Options tab scores highest for that stock among calls 21 to 55 days from expiry with a strike within 5% of the share price. The block says <strong>untested</strong> every time, because it is: in the 93-trade sample (see the changelog) calls bought on these signals showed no edge. The whole premium is at risk, so the size shown is the number of contracts whose full cost fits inside your risk per trade, and when even one contract is more than that, the ticket says so. If the chain cannot be read, or nothing fits, the ticket carries the shares alone.</li>
+        <li><strong>One tap to record it.</strong> A buy ticket ends with <em>Placed it? Record it in one tap</em> and a link. The link opens the Dashboard with the position filled in: the shares, the price, the stop and target, the strategy and its time stop. The call block has its own link for the contract. Correct the size and price to what you actually got and press <em>Add to my positions</em>; nothing is added before that, and <em>I did not place it</em> closes the card. From then on the sell alerts and sell tickets for that position arrive by themselves.</li>
         <li><strong>Options you track:</strong> <em>SELL TO CLOSE 1 contract AAPL $350 call exp 2026-12-18 · limit near $3.40</em>. Option tickets always say limit, never market. There are no stand-alone option buy alerts: a call is only ever mentioned beside a stock buy signal.</li>
         <li>News, earnings, analyst and insider alerts, and "watch" notes, carry no ticket. <strong>Send a test</strong> on the Alerts tab includes an example ticket so you can see the layout.</li>
       </ul>
@@ -1558,6 +1559,18 @@
     <section id="changelog" class="changelog">
       <h2><span class="chnum">Chapter 26</span>Changelog</h2>
       <p>Every substantive change to Signal Desk lands here. This section is updated with each shipped feature so the handbook stays a truthful reference. Newest at the top.</p>
+
+      <div class="log-entry">
+        <div class="when">v3.40<br/>2026-12-02</div>
+        <div class="what">
+          <h4>One tap to record an order you placed (Chapters 19 and 21)</h4>
+          <ul>
+            <li>Buy tickets now end with a link that opens the Dashboard with the position already filled in, for the shares and, separately, for the suggested call. You confirm the size and the price you got; before that nothing is stored.</li>
+            <li>Why: a position that is not on the Dashboard gets no sell alerts, and typing one in from a phone message was the step most likely to be skipped.</li>
+            <li>The link carries only the suggested order (ticker, size, price, stop, target), the same numbers as the ticket text.</li>
+          </ul>
+        </div>
+      </div>
 
       <div class="log-entry">
         <div class="when">v3.39<br/>2026-12-02</div>

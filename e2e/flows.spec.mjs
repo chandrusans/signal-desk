@@ -238,3 +238,38 @@ test('Today, market open: the buys are cards, and "Closest to a buy" keeps only 
   await expect(near).not.toContainText('KMI');
   await expect(near).not.toContainText('held back');
 });
+
+test('Dashboard: the link in an order ticket fills in the position; nothing is added until confirmed', async ({ page }) => {
+  const errors = watchErrors(page);
+  await mockApi(page);
+  await page.goto('/dashboard?r=1&t=KMI&q=58&p=34.43&s=32.71&g=38.73&st=breakout&ts=15');
+  const card = page.locator('#record-card');
+  await expect(card).toBeVisible();
+  await expect(card.locator('#record-what')).toHaveText('KMI · breakout · stop $32.71 · target $38.73');
+  await expect(card.locator('#record-qty')).toHaveValue('58');
+  await expect(card.locator('#record-price')).toHaveValue('34.43');
+  expect(await stored(page, 'sd-portfolio-v1')).toBeNull();                         // not added yet
+  await card.locator('#record-qty').fill('50');
+  await card.locator('#record-price').fill('34.6');
+  await card.getByRole('button', { name: 'Add to my positions' }).click();
+  await answerDialog(page);
+  await expect(card).toBeHidden();
+  const book = await stored(page, 'sd-portfolio-v1');
+  expect(book).toHaveLength(1);
+  expect(book[0]).toMatchObject({ ticker: 'KMI', qty: 50, buyPrice: 34.6, stop: 32.71, target: 38.73, strategy: 'breakout', timeStopDays: 15, assetClass: 'stock' });
+  expect(new URL(page.url()).search).toBe('');                                       // a reload does not offer it twice
+
+  // a call, and "I did not place it"
+  await page.goto('/dashboard?r=1&t=AAPL&o=C&k=355&x=2027-01-15&q=1&p=7.2&s=3.6&g=10.8');
+  await expect(card.locator('#record-what')).toHaveText('AAPL $355.00 call exp 2027-01-15 · stop $3.60 · target $10.80');
+  await expect(card.locator('#record-qty-label')).toHaveText('Contracts');
+  await card.getByRole('button', { name: 'I did not place it' }).click();
+  await expect(card).toBeHidden();
+  expect(await stored(page, 'sd-portfolio-v1')).toHaveLength(1);
+
+  // a broken link says so and adds nothing
+  await page.goto('/dashboard?r=1&t=KMI&q=5&p=10&s=11');
+  await expect(card.locator('#record-note')).toHaveText('The stop in the link is not below the price.');
+  expect(await stored(page, 'sd-portfolio-v1')).toHaveLength(1);
+  expect(errors).toEqual([]);
+});

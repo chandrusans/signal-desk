@@ -329,6 +329,15 @@
   .qa-hint button:hover { text-decoration: underline; }
 
   /* Bulk paste + advanced form panels — collapsed by default */
+  .record-card { background: var(--panel); border: 1px solid var(--accent); border-radius: 18px; padding: 18px 20px; margin: 0 0 22px; }
+  .record-card[hidden] { display: none; }
+  .record-what { margin: 6px 0 12px; font-size: 17px; font-weight: 600; color: var(--ink); }
+  .record-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .record-form .field { display: flex; flex-direction: column; gap: 4px; }
+  .record-form label { font-size: 12px; color: var(--ink-3); }
+  .record-form input { font: inherit; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 10px; background: var(--ground); color: var(--ink); width: 150px; }
+  .record-note { margin: 10px 0 0; font-size: 13px; color: var(--ink-3); }
+  .record-note.bad { color: var(--risk); }
   .qa-panel {
     display: none;
     margin-top: 16px;
@@ -942,6 +951,19 @@
     </div>
   </header>
 
+  <!-- Opened from the link in an order ticket (record.js): confirm the order you placed -->
+  <div class="record-card" id="record-card" hidden>
+    <div class="qa-panel-label">Record the order you placed</div>
+    <p class="record-what" id="record-what"></p>
+    <form class="record-form" id="record-form" autocomplete="off">
+      <div class="field"><label for="record-qty" id="record-qty-label">Shares</label><input type="number" id="record-qty" step="any" min="0.0001" required/></div>
+      <div class="field"><label for="record-price" id="record-price-label">Price paid, per share</label><input type="number" id="record-price" step="any" min="0.01" required/></div>
+      <button type="submit" class="qa-secondary-btn primary" id="record-add">Add to my positions</button>
+      <button type="button" class="qa-secondary-btn" id="record-skip">I did not place it</button>
+    </form>
+    <p class="record-note" id="record-note">Change the size and price to what you actually got. Nothing is added until you press Add.</p>
+  </div>
+
   <div class="summary" id="summary"></div>
 
   <div class="section-head">
@@ -1131,6 +1153,7 @@ import { LIMITS, loadJournal, saveJournal, closeTrade, journalStats, riskBudget 
 import { px, num, tradingDateISO, parseNum, noteBuild } from './ui.js';
 import { ask, confirmBox, notify, showCopy } from './dialog.js';
 import { formatCode } from './sync.js';
+import { parseRecord, recordedPosition } from './record.js';
 import { windowReturn, worstRolling, liquidity, rateBeta, STRESS_WINDOWS } from './indicators.js';
 
 (function () {
@@ -2196,6 +2219,33 @@ import { windowReturn, worstRolling, liquidity, rateBeta, STRESS_WINDOWS } from 
   });
 
   // ---- Bootstrap ----
+  // ---- "I placed that order": the link in an order ticket lands here (record.js) ----
+  (function recordFromLink() {
+    const parsed = parseRecord(location.search);
+    if (!parsed) return;
+    const card = document.getElementById('record-card'), note = document.getElementById('record-note');
+    const done = () => { card.hidden = true; try { history.replaceState(null, '', location.pathname); } catch {} };   // a reload must not offer it again
+    card.hidden = false;
+    if (!parsed.ok) { document.getElementById('record-what').textContent = 'That link could not be read.'; document.getElementById('record-form').hidden = true; note.textContent = parsed.error; note.classList.add('bad'); try { history.replaceState(null, '', location.pathname); } catch {} return; }
+    document.getElementById('record-what').textContent = parsed.summary;
+    document.getElementById('record-qty-label').textContent = parsed.option ? 'Contracts' : 'Shares';
+    document.getElementById('record-price-label').textContent = parsed.priceLabel;
+    const q = document.getElementById('record-qty'), pr = document.getElementById('record-price');
+    q.value = parsed.qty; pr.value = parsed.price; if (parsed.option) q.step = '1';
+    document.getElementById('record-skip').addEventListener('click', done);
+    document.getElementById('record-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const r = recordedPosition(parsed, { qty: parseFloat(q.value), price: parseFloat(pr.value), date: tradingDateISO() });
+      if (!r.ok) { note.textContent = r.error; note.classList.add('bad'); return; }
+      portfolio = load();                              // merge with anything another tab added
+      portfolio.push(r.pos);
+      save(); render(); latestLongAt = 0; pull();
+      done();
+      notify(`${parsed.name} added. Sell alerts for it now follow the rulebook.`);
+    });
+    card.scrollIntoView({ block: 'start' });
+  })();
+
   render();
   pull();
   setInterval(pull, REFRESH_MS);
