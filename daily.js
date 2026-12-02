@@ -111,3 +111,76 @@ export function summaryLines({ rg, spy, vix, buys = [], indexBuys = null, near =
   if (score) lines.push(score);
   return lines;
 }
+
+// ── The morning brief ────────────────────────────────────────────────────────
+// Half an hour before the US open, on trading days: what there is to DO today (orders from
+// yesterday's close, each with its ticket), what could hurt today (earnings, the economic
+// calendar), what moved overnight, and what to keep an eye on. An action list, not a forecast.
+
+/** Days the New York Stock Exchange is shut. Past the last year listed, only weekends are known. */
+const NYSE_CLOSED = new Set(['2026-01-01', '2026-01-19', '2026-02-16', '2026-04-03', '2026-05-25', '2026-06-19', '2026-07-03', '2026-09-07', '2026-11-26', '2026-12-25',
+  '2027-01-01', '2027-01-18', '2027-02-15', '2027-03-26', '2027-05-31', '2027-06-18', '2027-07-05', '2027-09-06', '2027-11-25', '2027-12-24']);
+export const isTradingDay = (clock) => clock.dow <= 5 && !NYSE_CLOSED.has(clock.date);
+
+/** The brief goes once per trading day, between 9:00 and noon New York time (a late one is worse than none). */
+export const MORNING_HM = 900, MORNING_LAST_HM = 1200;
+export function morningDue(state, now = Date.now()) {
+  const c = nyClock(now);
+  return isTradingDay(c) && c.hm >= MORNING_HM && c.hm < MORNING_LAST_HM && state?.morningSentFor !== c.date;
+}
+
+const dayName = (iso) => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+/** "today", "tomorrow", or "Fri (in 3 days)" for a report date. */
+const whenText = (daysAway, date) => (daysAway <= 0 ? 'today' : daysAway === 1 ? 'tomorrow' : `${dayName(date)} (in ${daysAway} days)`);
+
+/**
+ * The brief as one text. Every section is always present; an empty one says so in a line.
+ *   rg, spy { close, ma50 }, vix      the gate and what it reads
+ *   buys      [{ t, strategy, score, ticket }] watchlist stocks that met a buy rule at the last close, best first
+ *   indexBuys tickers elsewhere in the index that did (earnings not checked), or null
+ *   sells     [{ name, head, reason, ticket }] positions the exit rules want acted on
+ *   held      how many positions are tracked · unpriced  how many of them could not be priced
+ *   earnings  [{ t, date, daysAway, held, estimated }] reports within five days on held or watched stocks
+ *   macroNote one sentence from the economic calendar, or null
+ *   overnight [{ t, movePct|null, headline|null, held }]
+ *   near      from nearBuys(), or null
+ * `maxTickets` full buy tickets are printed; the rest are named.
+ */
+export function morningText({ rg, spy, vix, buys = [], indexBuys = null, sells = [], held = 0, unpriced = 0, earnings = [], macroNote = null, overnight = null, near = null } = {}, { maxTickets = 3 } = {}) {
+  const out = [];
+  // 1 — do today
+  out.push('DO TODAY');
+  const closed = rg && !(rg.allow || []).length;
+  if (buys.length) {
+    out.push(`Buy: ${buys.length} of your watched stocks met a buy rule at the last close${buys.length > 1 ? ', best score first' : ''}. A rule being met is not a promise; over ten years these rules roughly broke even.`);
+    for (const b of buys.slice(0, maxTickets)) out.push('', `${b.t} · ${b.strategy} · score ${Math.round(b.score)}`, b.ticket || '(no ticket could be built)');
+    if (buys.length > maxTickets) out.push('', `Also met a rule: ${buys.slice(maxTickets).map((b) => b.t).join(', ')}. Their tickets are on the Swing tab.`);
+    out.push('');
+  } else out.push(!rg ? 'Buy: the market gate could not be read, so nothing is offered.' : closed ? `Buy: nothing. ${gateLine(rg).replace(/^Market gate: /, 'The market gate is ').replace(' No new buys.', '')}` : 'Buy: nothing on your watchlist met a buy rule at the last close.');
+  if (indexBuys && indexBuys.length) { const extra = indexBuys.filter((t) => !buys.some((b) => b.t === t)); if (extra.length) out.push(`Elsewhere in the index, meeting a rule (not on your watchlist, earnings dates not checked): ${extra.slice(0, 12).join(', ')}${extra.length > 12 ? ` and ${extra.length - 12} more` : ''}.`); }
+  if (sells.length) { out.push(`Sell or adjust: ${sells.length} of your ${held} position${held === 1 ? '' : 's'}.`); for (const s of sells) out.push('', `${s.head}: ${s.name}`, s.reason, ...(s.ticket ? [s.ticket] : [])); out.push(''); }
+  else out.push(held ? `Your ${held} position${held === 1 ? '' : 's'}: nothing to sell or adjust${unpriced ? ` (${unpriced} could not be priced)` : ''}.` : 'Positions: none tracked.');
+
+  // 2 — risks today
+  out.push('', 'RISKS TODAY');
+  if (earnings.length) out.push(`Earnings: ${earnings.map((e) => `${e.t} ${whenText(e.daysAway, e.date)}${e.estimated ? ' (date estimated)' : ''}${e.held ? ', you hold it' : ''}`).join(' · ')}. No new entry inside five days of a report.`);
+  else out.push('Earnings: none of your stocks reports within five days.');
+  out.push(macroNote ? `Economic calendar: ${macroNote}` : 'Economic calendar: nothing major close.');
+
+  // 3 — overnight
+  out.push('', 'OVERNIGHT');
+  if (!overnight) out.push('Could not be read this morning.');
+  else if (!overnight.length) out.push('Nothing notable on your stocks since the close.');
+  else for (const o of overnight) out.push(`${o.t}${o.held ? ' (held)' : ''}${o.movePct != null ? ` ${pct(o.movePct)} before the open` : ''}${o.headline ? `: ${o.headline}` : ''}`);
+
+  // 4 — watch
+  out.push('', 'WATCH');
+  if (spy?.close > 0 && spy?.ma50 > 0) {
+    const gap = (spy.close / spy.ma50 - 1) * 100;
+    out.push(gap < 0 ? `SPY closed at ${money(spy.close)}, ${Math.abs(gap).toFixed(1)}% under its 50-day average (${money(spy.ma50)}). A close back above it is what reopens the gate.` : `SPY closed at ${money(spy.close)}, ${gap.toFixed(1)}% above its 50-day average (${money(spy.ma50)}).${vix > 0 ? ` VIX ${vix.toFixed(1)}.` : ''}`);
+  }
+  if (!near) out.push('Closest to a buy: could not be scanned this morning.');
+  else if (!near.items.length) out.push('Closest to a buy: nothing is near.');
+  else { const h = near.counts?.held || 0; out.push(`Closest to a buy${h ? ` (${h} held back only by the market)` : ''}: ${near.items.map((i) => i.t).join(', ')}.`); }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n');
+}

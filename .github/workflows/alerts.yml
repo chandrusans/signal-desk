@@ -54,12 +54,14 @@ jobs:
             # "nothing synced yet" is a valid state before the user's first sync, not a failure
             if echo "$out" | grep -Eq '"ok":true|nothing synced yet'; then ok=$((ok + 1)); else bad=$((bad + 1)); fi
             echo "$(date -u +%H:%M:%S)Z $line"
-            # The evening message (the day's digest). The app sends it once, after the US close; every other call is a no-op.
+            # The two daily messages: the brief before the open and the summary after the close. The app
+            # sends each once, when its time comes; every other call is a no-op.
             eve=$(curl -sS --max-time 90 -H "Authorization: Bearer $RUN_KEY" "$APP_URL/api/notify?op=daily" 2>/dev/null || true)
-            if echo "$eve" | grep -q '"sent":true'; then echo "$(date -u +%H:%M:%S)Z evening message $(echo "$eve" | jq -c '{items, delivered}' 2>/dev/null)"; fi
+            if echo "$eve" | grep -q '"sent":true'; then echo "$(date -u +%H:%M:%S)Z daily message $(echo "$eve" | jq -c '{kind, items, buys, sells, delivered}' 2>/dev/null)"; fi
             # New York clock decides the pace, so summer and winter time need no edit here.
             now=$(TZ=America/New_York date +%u%H%M); dow=${now:0:1}; hm=$((10#${now:1}))
-            if [ "$dow" -le 5 ] && [ "$hm" -ge 925 ] && [ "$hm" -le 1605 ]; then pause=300; else pause=1800; fi
+            # Five-minute pace from 8:55 so the 9:00 morning brief is on time, through the close and the 4:10 summary.
+            if [ "$dow" -le 5 ] && [ "$hm" -ge 855 ] && [ "$hm" -le 1615 ]; then pause=300; else pause=1800; fi
             left=$(( end - $(date +%s) )); if [ "$left" -le 0 ]; then break; fi
             if [ "$pause" -gt "$left" ]; then pause=$left; fi
             sleep "$pause"

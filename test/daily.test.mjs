@@ -94,3 +94,79 @@ test('gathering the summary: a source that fails leaves a gap the message admits
   const thin = await eveningFacts({ portfolio: [] }, clock, { base: 'https://app.example', fetchFn });
   assert.deepEqual(summaryLines(thin), ['Market gate: open, full size. SPY $760.00 (+0.5%), VIX 17.0.', 'Buy alerts today: none.', 'Closest to a buy: could not be scanned tonight.', 'Your positions: none tracked.']);
 });
+
+import { morningDue, isTradingDay, morningText } from '../daily.js';
+
+test('the morning brief is due once, 9:00 to noon New York time, on trading days only', () => {
+  const at = (s) => Date.parse(s);
+  assert.equal(morningDue({}, at('2026-12-03T13:59:00Z')), false, '8:59 am');
+  assert.equal(morningDue({}, at('2026-12-03T14:00:00Z')), true, '9:00 am');
+  assert.equal(morningDue({ morningSentFor: '2026-12-03' }, at('2026-12-03T14:30:00Z')), false, 'already sent');
+  assert.equal(morningDue({}, at('2026-12-03T17:00:00Z')), false, 'noon: too late to be a morning brief');
+  assert.equal(morningDue({}, at('2026-12-05T14:30:00Z')), false, 'Saturday');
+  assert.equal(morningDue({}, at('2026-12-25T14:30:00Z')), false, 'Christmas, a Friday');
+  assert.equal(morningDue({}, at('2026-07-01T13:00:00Z')), true, '9:00 am in summer time');
+  assert.equal(isTradingDay({ date: '2026-11-26', dow: 4 }), false, 'Thanksgiving'); assert.equal(isTradingDay({ date: '2026-11-27', dow: 5 }), true);
+});
+
+test('the morning brief on a closed-gate day: every section answers, including with "nothing"', () => {
+  const t = morningText({ rg: applySpyTrend(regime(18.5), false), spy: { close: 740.04, ma50: 755.94 }, vix: 18.5, buys: [], indexBuys: [], sells: [], held: 2, earnings: [], macroNote: 'Average Hourly Earnings m/m in 28h. Half size on new entries.', overnight: [], near: { items: [{ t: 'GEN' }, { t: 'WAT' }], counts: { held: 16 } } });
+  assert.equal(t, [
+    'DO TODAY',
+    'Buy: nothing. The market gate is closed, because the S&P 500 is under its 50-day average.',
+    'Your 2 positions: nothing to sell or adjust.',
+    '',
+    'RISKS TODAY',
+    'Earnings: none of your stocks reports within five days.',
+    'Economic calendar: Average Hourly Earnings m/m in 28h. Half size on new entries.',
+    '',
+    'OVERNIGHT',
+    'Nothing notable on your stocks since the close.',
+    '',
+    'WATCH',
+    'SPY closed at $740.04, 2.1% under its 50-day average ($755.94). A close back above it is what reopens the gate.',
+    'Closest to a buy (16 held back only by the market): GEN, WAT.',
+  ].join('\n'));
+});
+
+test('the morning brief on a busy day: tickets for the best three, sells with theirs, earnings and overnight moves', () => {
+  const buys = ['KMI', 'DIS', 'JNJ', 'XOM'].map((t, i) => ({ t, strategy: 'breakout', score: 90 - i * 5, ticket: `#RobinhoodAlert · you place it\nBUY 10 shares ${t} · limit $10.00` }));
+  const t = morningText({ rg: regime(17), spy: { close: 760, ma50: 750 }, vix: 17, buys, indexBuys: ['KMI', 'AAA', 'BBB'],
+    sells: [{ name: 'PFE', head: 'SELL', reason: 'Closed below the stop.', ticket: '#RobinhoodAlert · you place it\nSELL all 20 shares PFE · market order (last $24.10)' }], held: 3, unpriced: 0,
+    earnings: [{ t: 'CRM', date: '2026-12-03', daysAway: 0, held: true }, { t: 'AVGO', date: '2026-12-07', daysAway: 4, estimated: true }], macroNote: null,
+    overnight: [{ t: 'PFE', movePct: -3.2, headline: 'Trial halted', held: true }, { t: 'DIS', movePct: null, headline: 'Parks record' }], near: null });
+  assert.match(t, /^DO TODAY\nBuy: 4 of your watched stocks met a buy rule at the last close, best score first\. A rule being met is not a promise; over ten years these rules roughly broke even\.\n\nKMI · breakout · score 90\n#RobinhoodAlert · you place it\nBUY 10 shares KMI · limit \$10\.00\n\nDIS · breakout · score 85\n/);
+  assert.match(t, /\n\nAlso met a rule: XOM\. Their tickets are on the Swing tab\.\n\nElsewhere in the index, meeting a rule \(not on your watchlist, earnings dates not checked\): AAA, BBB\.\nSell or adjust: 1 of your 3 positions\.\n\nSELL: PFE\nClosed below the stop\.\n#RobinhoodAlert · you place it\nSELL all 20 shares PFE/);
+  assert.match(t, /RISKS TODAY\nEarnings: CRM today, you hold it · AVGO Mon \(in 4 days\) \(date estimated\)\. No new entry inside five days of a report\.\nEconomic calendar: nothing major close\./);
+  assert.match(t, /OVERNIGHT\nPFE \(held\) −3\.2% before the open: Trial halted\nDIS: Parks record\n\nWATCH\nSPY closed at \$760\.00, 1\.3% above its 50-day average \(\$750\.00\)\. VIX 17\.0\.\nClosest to a buy: could not be scanned this morning\.$/);
+  assert.doesNotMatch(t, /JNJ\. Their|\n\n\n/, 'three tickets, then names; no double blank lines');
+  assert.match(morningText({ rg: null, overnight: null }), /Buy: the market gate could not be read, so nothing is offered\.\nPositions: none tracked\.[\s\S]*OVERNIGHT\nCould not be read this morning\./);
+});
+
+test('gathering the morning brief: with every source down, each section says so; with a held stop hit, the sell ticket is there', async () => {
+  const { morningFacts } = await import('../api/notify.js');
+  const clock = { date: '2026-12-03', hm: 900, dow: 4 }, now = Date.parse('2026-12-03T14:00:00Z');
+  const pos = { id: 'p1', ticker: 'KMI', qty: 10, buyPrice: 34.43, buyDate: '2026-11-20', stop: 32.71, assetClass: 'stock' };
+  const down = await morningFacts({ watch: ['KMI'], portfolio: [pos] }, clock, { base: 'https://app.example', now, fetchFn: async () => { throw new Error('down'); } });
+  const t = morningText(down);
+  assert.match(t, /Buy: the market gate could not be read, so nothing is offered\.\nYour 1 position: nothing to sell or adjust \(1 could not be priced\)\./);
+  assert.match(t, /OVERNIGHT\nCould not be read this morning\.\n\nWATCH\nClosest to a buy: could not be scanned this morning\.$/);
+
+  // quotes answer: SPY above its average, VIX calm, KMI closed under its stop and is lower again before the open
+  const day = (i) => Date.parse('2026-12-02T05:00:00Z') - i * 864e5;
+  const bars = (c) => Array.from({ length: 60 }, (_, i) => ({ t: day(59 - i), o: c, h: c, l: c, c }));
+  const fetchFn = async (u) => ({ ok: true, json: async () => {
+    if (u.includes('tickers=SPY')) return { quotes: { SPY: { price: 760, bars: [...bars(750).slice(0, 59), { t: day(0), c: 760 }, { t: Date.parse('2026-12-03T05:00:00Z'), c: 999 }] }, '^VIX': { price: 17 } } };
+    if (u.includes('/api/quotes')) return { quotes: { KMI: { price: 31, asOf: now, bars: bars(32) } } };
+    if (u.includes('op=macro')) return { macroRisk: { level: 'clear', note: 'nothing' } };
+    if (u.includes('/api/news')) return { news: { KMI: { items: [{ title: 'Pipeline shut after leak', ts: now - 3600e3, primary: true, sentiment: -3, relatedTickers: ['KMI'] }, { title: 'Rival wins contract', ts: now - 3600e3, primary: true, sentiment: -5, relatedTickers: ['ET', 'KMI'] }] } } };
+    if (u.includes('/api/fundamentals')) return { fundamentals: { KMI: { earnings: { date: '2026-12-07', daysAway: 4, estimated: false } } } };
+    return { rows: [], constituents: [] };
+  } });
+  const f = await morningFacts({ watch: ['KMI'], portfolio: [pos], account: { capital: 10000, riskPct: 1, fractional: false } }, clock, { base: 'https://app.example', now, fetchFn });
+  assert.deepEqual(f.spy, { close: 760, ma50: 750.2 }, "today's own bar is not the last close");
+  assert.equal(f.sells.length, 1); assert.equal(f.sells[0].head, 'SELL'); assert.match(f.sells[0].ticket, /SELL all 10 shares KMI · market order \(last \$31\.00\)/);
+  assert.deepEqual(f.earnings, [{ t: 'KMI', date: '2026-12-07', daysAway: 4, held: true, estimated: false }]);
+  assert.deepEqual(f.overnight, [{ t: 'KMI', held: true, movePct: -3.125, headline: 'Pipeline shut after leak' }], "the story that leads with another company is passed over");
+  assert.match(morningText(f), /Sell or adjust: 1 of your 1 position\.\n\nSELL: KMI\n/);
+});

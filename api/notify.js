@@ -35,10 +35,10 @@
 import { put, get } from '@vercel/blob';
 import { cleanSubscription, addDevice, removeDevice, vapidKeys, pushAll } from './_push.js';
 import { runBroker, brokerStatus, keyProblem } from './_alpaca.js';
-import { evaluate, evaluatePositions, fetchAlertData, fetchPositionContext, useStore, memoryStore, TYPES, DEFAULT_SETTINGS } from '../alerts.js';
+import { evaluate, evaluatePositions, fetchAlertData, fetchPositionContext, entryAlert, useStore, memoryStore, TYPES, DEFAULT_SETTINGS } from '../alerts.js';
 
 import { orderTicket, cleanAccount, pickCall, DEFAULT_ACCOUNT } from '../ticket.js';
-import { eveningDue, nyClock, splitInstant, queueDigest, digestLines, summaryLines } from '../daily.js';
+import { eveningDue, morningDue, isTradingDay, nyClock, splitInstant, queueDigest, digestLines, summaryLines, morningText } from '../daily.js';
 import { addCalls, markCall, callReturn, scoreSummary, scoreLine } from '../scorecard.js';
 import { occSymbol } from '../record.js';
 import { regime } from '../analyze.js';
@@ -192,7 +192,7 @@ export async function markCalls(records, date, { base, fetchFn = fetch } = {}) {
  */
 export async function eveningFacts(state, clock, { base = APP_URL, fetchFn = ownFetch } = {}) {
   const facts = { buys: state.dayBuys?.date === clock.date ? state.dayBuys.list || [] : [], rg: null, spy: null, vix: null, near: null, indexBuys: null, positions: null, score: scoreLine(state.calls) };
-  const jf = async (path, ms = 25000) => { const r = await fetchFn(`${base}${path}`, { cache: 'no-store', signal: AbortSignal.timeout(ms) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
+  const jf = getter(base, fetchFn);
   let spyAbove50 = null, rows = null;
   try {
     const idx = (await jf('/api/scan?tickers=SPY,%5EVIX')).rows || [];
@@ -200,13 +200,7 @@ export async function eveningFacts(state, clock, { base = APP_URL, fetchFn = own
     if (spy) { facts.spy = { p: spy.p, c: spy.c }; spyAbove50 = spy.a50; }
     if (vix?.p > 0) facts.vix = vix.p;
   } catch { /* the gate line will say it could not be read */ }
-  try {
-    const uni = (await jf('/api/universe')).constituents || [];
-    const batches = []; for (let i = 0; i < uni.length; i += 50) batches.push(uni.slice(i, i + 50));
-    const got = await Promise.all(batches.map((b) => jf(`/api/scan?tickers=${encodeURIComponent(b.map((c) => c.symbol).join(','))}&sectors=${encodeURIComponent(b.filter((c) => c.sectorEtf).map((c) => `${c.symbol}:${c.sectorEtf}`).join(','))}`).then((x) => x.rows || []).catch(() => [])));
-    const all = got.flat().filter((r) => r.cls !== 'crypto');
-    if (all.length >= uni.length * 0.8 && all.length > 100) rows = all;              // a partial scan would understate what is near
-  } catch { /* "could not be scanned tonight" */ }
+  try { rows = await scanIndex(jf); } catch { /* "could not be scanned tonight" */ }
   if (facts.vix != null) facts.rg = applySpyTrend(regime(facts.vix, rows ? { pctAbove50: (rows.filter((r) => r.a50).length / rows.length) * 100 } : null), spyAbove50);
   if (rows && facts.rg) {
     const ctx = { regime: facts.rg, macroLevel: state.slow?.gate?.macroLevel || null };
@@ -219,8 +213,98 @@ export async function eveningFacts(state, clock, { base = APP_URL, fetchFn = own
   else try {
     const pc = await fetchPositionContext(pf, { base, fetchFn });
     facts.positions = pf.map((pos) => { const c = pc[pos.id]; if (!c || c.price == null) return null; const v = positionVerdict(pos, c);
-      return { name: pos.label || (pos.isOption ? `${pos.underlying} $${pos.strike} ${pos.optionType || ''}`.trim() : pos.ticker), action: v.action, gainPct: v.gainPct }; }).filter(Boolean);
+      return { name: posName(pos), action: v.action, gainPct: v.gainPct }; }).filter(Boolean);
   } catch { /* the positions line is left out */ }
+  return facts;
+}
+
+const getter = (base, fetchFn) => async (path, ms = 25000) => { const r = await fetchFn(`${base}${path}`, { cache: 'no-store', signal: AbortSignal.timeout(ms) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
+/** Every index member, scored. Null unless at least four in five came back: a thin scan would understate what is near. */
+async function scanIndex(jf) {
+  const uni = (await jf('/api/universe')).constituents || [];
+  const batches = []; for (let i = 0; i < uni.length; i += 50) batches.push(uni.slice(i, i + 50));
+  const got = await Promise.all(batches.map((b) => jf(`/api/scan?tickers=${encodeURIComponent(b.map((c) => c.symbol).join(','))}&sectors=${encodeURIComponent(b.filter((c) => c.sectorEtf).map((c) => `${c.symbol}:${c.sectorEtf}`).join(','))}`).then((x) => x.rows || []).catch(() => [])));
+  const all = got.flat().filter((r) => r.cls !== 'crypto');
+  return all.length >= uni.length * 0.8 && all.length > 100 ? all : null;
+}
+const posName = (pos) => pos.label || (pos.isOption ? `${pos.underlying} $${pos.strike} ${pos.optionType || ''}`.trim() : pos.ticker);
+
+/**
+ * What the morning brief reports (daily.js → morningText). Same principle as the evening: each
+ * part is gathered on its own, and a part that fails is reported as missing, never guessed.
+ * Before the open the last daily bar is yesterday's, so "met a buy rule" means at the last close.
+ */
+export async function morningFacts(state, clock, { base = APP_URL, fetchFn = ownFetch, now = Date.now() } = {}) {
+  const jf = getter(base, fetchFn);
+  const pf = state.portfolio || [], watch = (state.watch || []).slice(0, 30);
+  const heldT = [...new Set(pf.map((p) => p.underlying || p.ticker))], isHeld = (t) => heldT.includes(t);
+  const mine = [...new Set([...heldT, ...watch])].slice(0, 40);
+  const facts = { rg: null, spy: null, vix: null, buys: [], indexBuys: null, sells: [], held: pf.length, unpriced: 0, earnings: [], macroNote: null, overnight: null, near: null };
+  const beforeToday = (bars) => (bars || []).filter((b) => nyClock(b.t).date < clock.date);
+  const tick = encodeURIComponent(mine.join(','));
+
+  const [gateR, macroR, indexR, watchR, earnR, newsR, quoteR, posR] = await Promise.allSettled([
+    jf('/api/quotes?tickers=SPY,%5EVIX&range=3mo'),
+    jf('/api/intel?op=macro'),
+    scanIndex(jf),
+    watch.length ? jf(`/api/scan?tickers=${encodeURIComponent(watch.join(','))}`) : Promise.resolve({ rows: [] }),
+    mine.length ? jf(`/api/fundamentals?tickers=${tick}`) : Promise.resolve({ fundamentals: {} }),
+    mine.length ? jf(`/api/news?tickers=${tick}`) : Promise.resolve({ news: {} }),
+    mine.length ? jf(`/api/quotes?tickers=${tick}&range=5d`) : Promise.resolve({ quotes: {} }),
+    pf.length ? fetchPositionContext(pf, { base, fetchFn }) : Promise.resolve({}),
+  ]);
+  const ok = (r) => (r.status === 'fulfilled' ? r.value : null);
+
+  // the gate: last close against the 50-day average, and the VIX
+  let spyAbove50 = null;
+  const gq = ok(gateR)?.quotes;
+  if (gq?.SPY) { const bars = beforeToday(gq.SPY.bars); if (bars.length >= 50) { const close = bars.at(-1).c, ma50 = bars.slice(-50).reduce((a, b) => a + b.c, 0) / 50; facts.spy = { close, ma50 }; spyAbove50 = close > ma50; } }
+  if (gq?.['^VIX']?.price > 0) facts.vix = gq['^VIX'].price;
+  const macro = ok(macroR)?.macroRisk || null;
+  if (macro && macro.level && macro.level !== 'clear' && macro.note) facts.macroNote = macro.note;
+  const rows = ok(indexR);
+  if (facts.vix != null) facts.rg = applySpyTrend(regime(facts.vix, rows ? { pctAbove50: (rows.filter((r) => r.a50).length / rows.length) * 100 } : null), spyAbove50);
+
+  // earnings inside five days, for what is held or watched
+  const fund = ok(earnR)?.fundamentals || null, nextOf = (t) => (fund ? fund[t]?.earnings || null : undefined);
+  if (fund) facts.earnings = mine.map((t) => { const e = fund[t]?.earnings; if (!e?.date) return null; const d = Math.round((Date.parse(e.date + 'T00:00:00Z') - Date.parse(clock.date + 'T00:00:00Z')) / 864e5); return d >= 0 && d <= 5 ? { t, date: e.date, daysAway: d, held: isHeld(t), estimated: !!e.estimated } : null; }).filter(Boolean).sort((a, b) => a.daysAway - b.daysAway || a.t.localeCompare(b.t));
+
+  // buys: watched stocks that met a rule at the last close, best score first, each with its ticket (and a call where there is one)
+  const ctxFor = (t) => ({ regime: facts.rg, macroLevel: macro?.level || null, nextEarnings: nextOf(t) });
+  if (facts.rg) {
+    const alerts = (ok(watchR)?.rows || []).filter((r) => r.cls !== 'crypto').map((r) => ({ r, sig: signalFor(r, ctxFor(r.t)) })).filter((x) => x.sig.action === 'BUY')
+      .sort((a, b) => (b.r.sc ?? 0) - (a.r.sc ?? 0)).map(({ r, sig }) => ({ ...entryAlert(r.t, sig, clock.date), score: r.sc ?? 0 }));
+    await attachCalls(alerts.slice(0, 3), { base, fetchFn });
+    facts.buys = alerts.map((a) => ({ t: a.ticker, strategy: a.strategy, score: a.score, ticket: orderTicket(a, state.account, { base: 'https://signal-desk-virid.vercel.app' }), alert: a }));
+    if (rows) { const ctx = { regime: facts.rg, macroLevel: macro?.level || null }; facts.near = nearBuys(rows, () => ctx, { strategies: ['breakout', 'pullback'], limit: 10 }); facts.indexBuys = rows.filter((r) => signalFor(r, ctx).action === 'BUY').map((r) => r.t); }
+  }
+
+  // positions the exit rules want acted on
+  const pc = ok(posR);
+  if (pf.length && pc) for (const pos of pf) {
+    const c = pc[pos.id]; if (!c || c.price == null) { facts.unpriced++; continue; }
+    const v = positionVerdict(pos, c), moveStop = v.rule === 'trail_1r' || v.rule === 'trail_be';
+    if (v.action !== 'SELL' && v.action !== 'TRIM' && !moveStop) continue;
+    const a = { type: 'position', ticker: pos.ticker, action: v.action, rule: v.rule, order: { qty: pos.qty, price: v.price, buy: v.buy, R: v.R, ...(pos.isOption ? { option: { underlying: pos.underlying || pos.ticker, strike: pos.strike, type: pos.optionType, expiration: pos.expiration } } : {}) } };
+    facts.sells.push({ name: posName(pos), head: v.action === 'SELL' ? 'SELL' : v.action === 'TRIM' ? 'Take profit' : 'Move your stop', reason: v.reason, ticket: orderTicket(a, state.account) });
+  } else if (pf.length) facts.unpriced = pf.length;
+
+  // overnight: a move of 2% or more before the open, and the headline behind it; any headline on a stock you hold
+  const news = ok(newsR)?.news || null, quotes = ok(quoteR)?.quotes || null;
+  if (news || quotes) {
+    let back = 17.5; for (let k = 1; k <= 6 && !isTradingDay(nyClock(now - k * 864e5)); k++) back += 24;      // over a weekend or a holiday, since the last close
+    const since = now - back * 3600e3;
+    facts.overnight = mine.map((t) => {
+      const q = quotes?.[t], prior = beforeToday(q?.bars).at(-1)?.c;
+      const fresh = q?.asOf && nyClock(q.asOf).date === clock.date && q.price > 0 && prior > 0;
+      const move = fresh ? (q.price / prior - 1) * 100 : null, big = move != null && Math.abs(move) >= 2;
+      const item = (news?.[t]?.items || []).filter((n) => n.primary !== false && n.ts >= since && n.title && (!Array.isArray(n.relatedTickers) || !n.relatedTickers.length || n.relatedTickers[0] === t))   // a story that leads with another company is not this stock's news
+       .sort((a, b) => Math.abs(b.sentiment || 0) - Math.abs(a.sentiment || 0) || b.ts - a.ts)[0] || null;
+      const loud = item && Math.abs(item.sentiment || 0) >= 2;
+      if (!big && !(isHeld(t) && item) && !loud) return null;
+      return { t, held: isHeld(t), movePct: big ? move : null, headline: item ? String(item.title).slice(0, 110) : null, w: (isHeld(t) ? 100 : 0) + (big ? Math.abs(move) * 5 : 0) + (item ? Math.abs(item.sentiment || 0) : 0) };
+    }).filter(Boolean).sort((a, b) => b.w - a.w).slice(0, 6).map(({ w, ...o }) => o);
+  }
   return facts;
 }
 
@@ -480,8 +564,27 @@ async function handler(req, res) {
     if (!process.env.RUN_KEY || !(await same(bearer(req), process.env.RUN_KEY))) { res.status(403).json({ ok: false, error: 'bad key' }); return; }
     const state = await loadState();
     if (!state.syncKey) { res.status(200).json({ ok: false, error: 'nothing synced yet' }); return; }
+    // Before the open on trading days: what there is to do today (daily.js → morningText).
+    if (morningDue(state)) {
+      const clock = nyClock();
+      const facts = await morningFacts(state, clock);
+      let body = morningText(facts);
+      if (body.length > 3700) body = morningText(facts, { maxTickets: 1 });
+      if (body.length > 3700) body = `${body.slice(0, 3650)}\n… the rest is on the Today tab.`;
+      const dead = new Set();
+      const report = await broadcast(state, `☀️ Signal Desk, before the open · ${clock.date}`, `${body}\n${APP_URL}/today\n— Signal Desk`, body.split('\n').slice(1, 3).join(' '), '/today', dead);
+      const fresh = await loadState();
+      fresh.morningSentFor = clock.date;
+      fresh.lastMorning = { at: Date.now(), buys: facts.buys.length, sells: facts.sells.length, delivered: report };
+      const withCalls = facts.buys.map((b) => b.alert).filter((a) => a?.call);
+      if (withCalls.length) fresh.calls = addCalls(fresh.calls, withCalls, clock.date);                    // a call named in the brief joins the record too
+      if (dead.size) fresh.push = (fresh.push || []).filter((x) => !dead.has(x.endpoint));
+      await saveState(fresh);
+      res.status(200).json({ ok: true, sent: true, kind: 'morning', buys: facts.buys.length, sells: facts.sells.length, delivered: report });
+      return;
+    }
     if (!eveningDue(state)) { res.status(200).json({ ok: true, sent: false }); return; }
-    const clock = nyClock(), weekday = clock.dow <= 5;
+    const clock = nyClock(), weekday = isTradingDay(clock);
     const taken = (state.digest || []).length;
     const d = digestLines(state.digest, Object.fromEntries(Object.entries(TYPES).map(([k, v]) => [k, v.icon])));
     const marked = weekday ? await markCalls(state.calls, clock.date, { base: APP_URL, fetchFn: ownFetch }) : state.calls;
